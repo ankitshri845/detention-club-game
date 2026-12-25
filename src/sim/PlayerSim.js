@@ -1,20 +1,26 @@
 import { ROOMS } from './data/rooms.js';
 import { updateNpcs, findNearestNpc, interactWithNpc } from './NpcSim.js';
+import {
+  updateEventDirector,
+  findNearbyActiveEvent,
+  reactToActiveEvent
+} from './EventDirector.js';
 
 const WALK_SPEED = 148;
 const RUN_SPEED = 248;
 const ACCEL = 18;
 
 /**
- * Updates player movement, collisions, NPCs, interactables, door transitions, and game clock.
+ * Updates player movement, collisions, NPCs, EventDirector, interactables, door transitions, and game clock.
  * Pure simulation — zero DOM or Canvas dependencies.
  */
 export function updateWorld(world, input, dt) {
   // Advance in-game clock
   world.timeMin += dt / world.realSecondsPerGameMinute;
 
-  // Update all NPCs (active AND non-active rooms)
+  // Update all NPCs & central Ambient Event Director (active AND non-active rooms)
   updateNpcs(world, dt);
+  updateEventDirector(world, dt);
 
   // Decay toast message
   if (world.toast.timer > 0) {
@@ -58,24 +64,36 @@ export function updateWorld(world, input, dt) {
   const hasInput = mag > 0.05;
   const speed = input.run ? RUN_SPEED : WALK_SPEED;
 
-  const targetVx = hasInput ? (input.moveX / Math.max(1, mag)) * speed : 0;
-  const targetVy = hasInput ? (input.moveY / Math.max(1, mag)) * speed : 0;
-
-  const blend = 1 - Math.exp(-ACCEL * dt);
-  player.vx += (targetVx - player.vx) * blend;
-  player.vy += (targetVy - player.vy) * blend;
-
-  if (!hasInput && Math.hypot(player.vx, player.vy) < 4) {
-    player.vx = 0;
-    player.vy = 0;
+  // Cancel social_talk_laugh immediately if player starts moving so they never glide in a laugh pose
+  if (hasInput && player.actionAnimState === 'social_talk_laugh') {
+    player.actionAnimState = null;
+    player.actionTimer = 0;
   }
 
-  // Apply X then Y with collision resolution
-  player.x += player.vx * dt;
-  resolveRoomCollisions(player, room);
+  // Briefly zero velocity during ~0.22s punch impact
+  if (player.actionAnimState === 'action_punch') {
+    player.vx = 0;
+    player.vy = 0;
+  } else {
+    const targetVx = hasInput ? (input.moveX / Math.max(1, mag)) * speed : 0;
+    const targetVy = hasInput ? (input.moveY / Math.max(1, mag)) * speed : 0;
 
-  player.y += player.vy * dt;
-  resolveRoomCollisions(player, room);
+    const blend = 1 - Math.exp(-ACCEL * dt);
+    player.vx += (targetVx - player.vx) * blend;
+    player.vy += (targetVy - player.vy) * blend;
+
+    if (!hasInput && Math.hypot(player.vx, player.vy) < 3) {
+      player.vx = 0;
+      player.vy = 0;
+    }
+
+    // Apply X then Y with collision resolution
+    player.x += player.vx * dt;
+    resolveRoomCollisions(player, room);
+
+    player.y += player.vy * dt;
+    resolveRoomCollisions(player, room);
+  }
 
   // Strictly derive horizontal facing (facingX: -1 left, +1 right) from actual velocity every tick
   if (player.vx < -5) {
@@ -88,9 +106,9 @@ export function updateWorld(world, input, dt) {
 
   // Update 4-way idle facing from actual movement/input
   if (hasInput) {
-    if (Math.abs(player.vx) >= Math.abs(player.vy) && Math.abs(player.vx) > 5) {
+    if (Math.abs(player.vx) >= Math.abs(player.vy) && Math.abs(player.vx) > 3) {
       player.facing = player.facingX === -1 ? 'left' : 'right';
-    } else if (Math.abs(player.vy) > 5) {
+    } else if (Math.abs(player.vy) > 3) {
       player.facing = player.vy < 0 ? 'back' : 'front';
     }
   }
@@ -103,12 +121,12 @@ export function updateWorld(world, input, dt) {
     }
   }
 
-  // Update animation & expression state
+  // Update animation & expression state (walk threshold > 3 prevents slow-decel gliding)
   const currentSpeed = Math.hypot(player.vx, player.vy);
   player.isRunning = input.run && currentSpeed > WALK_SPEED * 0.85;
   if (player.actionAnimState) {
     player.animState = player.actionAnimState;
-  } else if (currentSpeed > 18) {
+  } else if (currentSpeed > 3) {
     player.animState = player.isRunning ? 'run' : 'walk';
     if (world.toast.timer <= 0) {
       player.expression = player.isRunning ? 'smirk' : 'neutral';
@@ -120,11 +138,14 @@ export function updateWorld(world, input, dt) {
     }
   }
 
-  // Check nearby NPCs & interactables (crisp ~300ms hold)
+  // Check nearby active events, NPCs & interactables (crisp ~220-320ms hold)
+  world.nearbyEvent = findNearbyActiveEvent(world);
   world.nearbyNpc = findNearestNpc(player, world.npcs, world.currentRoomId);
   world.nearbyInteractable = findNearestInteractable(player, room);
   if (input.interactPressed) {
-    if (world.nearbyNpc) {
+    if (world.nearbyEvent) {
+      reactToActiveEvent(world, world.nearbyEvent);
+    } else if (world.nearbyNpc) {
       interactWithNpc(world, world.nearbyNpc);
       player.expression = 'happy';
     } else {
@@ -141,7 +162,9 @@ export function updateWorld(world, input, dt) {
     }
   } else if (input.attackPressed) {
     player.actionAnimState = 'action_punch';
-    player.actionTimer = 0.30;
+    player.actionTimer = 0.22;
+    player.vx = 0;
+    player.vy = 0;
     player.expression = 'angry';
     world.toast.text = 'Punch!';
     world.toast.timer = 0.9;

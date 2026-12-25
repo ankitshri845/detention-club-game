@@ -59,6 +59,7 @@ resizeCanvas();
 camera.snapTo(world.player.x, world.player.y, ROOMS[world.currentRoomId]);
 
 const npcPoses = new Map();
+const speechRects = [];
 let latestPose = null;
 
 function onUpdate(dt) {
@@ -138,7 +139,8 @@ function onRender() {
     }
   });
 
-  // 4. Comic speech bubbles pass (always readable above characters)
+  // 4. Comic speech bubbles pass (always readable above characters, never overlapping)
+  speechRects.length = 0;
   for (let i = 0; i < world.npcs.length; i++) {
     const npc = world.npcs[i];
     if (npc.roomId !== world.currentRoomId || npc.speech.timer <= 0 || !npc.speech.text) continue;
@@ -147,7 +149,7 @@ function onRender() {
     const ny = camera.worldToScreenY(npc.y, 0);
     const nScale = camera.zoom * camera.getDepthScale(npc.y, room.height);
     const hScale = (npc.appearance && npc.appearance.heightScale) || 1.0;
-    charRenderer.drawSpeechBubble(ctx, nx, ny - 136 * nScale * hScale, npc.speech.text, npc.name);
+    charRenderer.drawSpeechBubble(ctx, nx, ny - 136 * nScale * hScale, npc.speech.text, npc.name, logicalW, speechRects);
   }
 
   // 5. Minimal HUD (Room name, clock, interact prompt, toast)
@@ -188,18 +190,24 @@ function drawHud(ctx, world, room) {
   ctx.fillText(`${hh}:${mm}`, 232, 27);
   ctx.textAlign = 'left';
 
-  // Nearby NPC or interactable prompt
-  const promptText = world.nearbyNpc
-    ? `[E / ACT] Talk to ${world.nearbyNpc.name}`
-    : world.nearbyInteractable
-      ? `[E / ACT] ${world.nearbyInteractable.prompt}`
-      : null;
+  // Nearby active event, NPC, or interactable prompt
+  const promptText = world.nearbyEvent
+    ? `[E / ACT] React: ${world.nearbyEvent.title}`
+    : world.nearbyNpc
+      ? `[E / ACT] Talk to ${world.nearbyNpc.name}`
+      : world.nearbyInteractable
+        ? `[E / ACT] ${world.nearbyInteractable.prompt}`
+        : null;
 
   if (promptText) {
     ctx.font = 'bold 12px system-ui, sans-serif';
     const w = ctx.measureText(promptText).width + 24;
     const x = (logicalW - w) * 0.5;
-    ctx.fillStyle = world.nearbyNpc ? 'rgba(58, 124, 165, 0.92)' : 'rgba(16, 185, 129, 0.9)';
+    ctx.fillStyle = world.nearbyEvent
+      ? 'rgba(217, 119, 6, 0.94)'
+      : world.nearbyNpc
+        ? 'rgba(58, 124, 165, 0.92)'
+        : 'rgba(16, 185, 129, 0.9)';
     ctx.strokeStyle = '#2A1E1A';
     ctx.lineWidth = 2;
     roundPill(ctx, x, logicalH - 86, w, 28, 14);

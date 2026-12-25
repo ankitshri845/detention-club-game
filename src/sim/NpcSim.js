@@ -53,12 +53,20 @@ export function createNpcState(config) {
     belongingTier: 'expected',
 
     target: null, // { roomId, x, y, activity }
+    activeEventId: null,
     decisionTimer: 1.5 + Math.random() * 3.0,
     idlePauseTimer: 0,
     socialCooldown: 3 + Math.random() * 5,
     playerNoticeCooldown: 4 + Math.random() * 6,
 
+    stuckTimer: 0,
+    stuckOriginX: config.x,
+    stuckOriginY: config.y,
+    escapeAisleTimer: 0,
+    escapeAisleY: config.y,
+
     speech: { text: '', timer: 0 },
+    pendingSpeech: null, // { text, delay, duration }
     relationships: { player: 0 },
     memories: []
   };
@@ -75,9 +83,17 @@ export function updateNpcs(world, dt) {
   for (let i = 0; i < npcs.length; i++) {
     const npc = npcs[i];
 
-    // Decay speech bubble & action timers
+    // Decay speech bubble, pendingSpeech & action timers
     if (npc.speech.timer > 0) {
       npc.speech.timer = Math.max(0, npc.speech.timer - dt);
+    }
+    if (npc.pendingSpeech) {
+      npc.pendingSpeech.delay -= dt;
+      if (npc.pendingSpeech.delay <= 0) {
+        npc.speech.text = npc.pendingSpeech.text;
+        npc.speech.timer = npc.pendingSpeech.duration;
+        npc.pendingSpeech = null;
+      }
     }
     if (npc.actionTimer > 0) {
       npc.actionTimer = Math.max(0, npc.actionTimer - dt);
@@ -86,11 +102,11 @@ export function updateNpcs(world, dt) {
     if (npc.socialCooldown > 0) npc.socialCooldown = Math.max(0, npc.socialCooldown - dt);
     if (npc.playerNoticeCooldown > 0) npc.playerNoticeCooldown = Math.max(0, npc.playerNoticeCooldown - dt);
 
-    // Periodic schedule + 80/15/5 destination check
+    // Periodic schedule + 80/15/5 destination check (paused while in an active ambient event)
     npc.decisionTimer -= dt;
     if (npc.decisionTimer <= 0) {
       npc.decisionTimer = 6.0 + Math.random() * 5.0;
-      if (!npc.actionAnimState) {
+      if (!npc.actionAnimState && !npc.activeEventId) {
         pickNextDestination(npc, world.timeMin);
       }
     }
@@ -228,8 +244,41 @@ function steerNpc(npc, dt) {
   }
 
   const baseSpeed = STYLE_SPEED[npc.personality.style] || 110;
-  let dirX = dx / dist;
-  let dirY = dy / dist;
+
+  // Stuck detector: if walking NPC moves <8px over 0.7s, steer vertically into nearest open aisle
+  if (npc.escapeAisleTimer > 0) {
+    npc.escapeAisleTimer = Math.max(0, npc.escapeAisleTimer - dt);
+    goalX = npc.x;
+    goalY = npc.escapeAisleY;
+  } else {
+    npc.stuckTimer += dt;
+    if (npc.stuckTimer >= 0.7) {
+      const moved = Math.hypot(npc.x - npc.stuckOriginX, npc.y - npc.stuckOriginY);
+      npc.stuckOriginX = npc.x;
+      npc.stuckOriginY = npc.y;
+      npc.stuckTimer = 0;
+      if (moved < 8) {
+        const aisles = room.id === 'classroom_1a' ? [58, 152, 258, 340] : [72, 165, 295];
+        let bestY = aisles[0];
+        let bestDiff = Math.abs(npc.y - aisles[0]);
+        for (let k = 1; k < aisles.length; k++) {
+          const diff = Math.abs(npc.y - aisles[k]);
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            bestY = aisles[k];
+          }
+        }
+        npc.escapeAisleY = bestY;
+        npc.escapeAisleTimer = 0.75;
+      }
+    }
+  }
+
+  const steerDx = goalX - npc.x;
+  const steerDy = goalY - npc.y;
+  const steerDist = Math.hypot(steerDx, steerDy) || 1;
+  let dirX = steerDx / steerDist;
+  let dirY = steerDy / steerDist;
 
   // Lightweight prop avoidance nudge so NPCs steer around desks
   for (let i = 0; i < room.props.length; i++) {
@@ -302,15 +351,40 @@ function resolveNpcCollisions(entity, room) {
 function updatePairInteractions(npcs) {
   for (let i = 0; i < npcs.length; i++) {
     const a = npcs[i];
-    if (a.socialCooldown > 0 || a.actionAnimState || a.speech.timer > 0) continue;
+    if (a.activeEventId || a.socialCooldown > 0 || a.actionAnimState || a.speech.timer > 0) continue;
 
     for (let j = i + 1; j < npcs.length; j++) {
       const b = npcs[j];
-      if (b.roomId !== a.roomId || b.socialCooldown > 0 || b.actionAnimState) continue;
+      if (
+        b.activeEventId ||
+        b.roomId !== a.roomId ||
+        b.socialCooldown > 0 ||
+        b.actionAnimState ||
+        b.speech.timer > 0 ||
+        b.pendingSpeech
+      ) {
+        continue;
+      }
 
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       if (dx * dx + dy * dy < 88 * 88) {
+        // Avoid starting a new conversation if another nearby NPC is already speaking
+        let nearbySpeaking = false;
+        for (let k = 0; k < npcs.length; k++) {
+          const other = npcs[k];
+          if (other.roomId !== a.roomId) continue;
+          if (other.speech.timer > 0 || other.pendingSpeech) {
+            const ox = other.x - a.x;
+            const oy = other.y - a.y;
+            if (ox * ox + oy * oy < 200 * 200) {
+              nearbySpeaking = true;
+              break;
+            }
+          }
+        }
+        if (nearbySpeaking) continue;
+
         // Trigger independent pair conversation!
         const dirA = dx >= 0 ? 'right' : 'left';
         const dirB = dx >= 0 ? 'left' : 'right';
@@ -321,24 +395,27 @@ function updatePairInteractions(npcs) {
         b.lastHorizontalFacing = dirB;
         b.facingX = dirB === 'left' ? -1 : 1;
 
-        a.idlePauseTimer = 2.6;
-        b.idlePauseTimer = 2.6;
+        a.idlePauseTimer = 2.4;
+        b.idlePauseTimer = 3.2;
         a.actionAnimState = 'social_talk_laugh';
-        a.actionTimer = 1.1;
+        a.actionTimer = 0.8;
         b.actionAnimState = 'social_talk_laugh';
-        b.actionTimer = 1.1;
+        b.actionTimer = 0.8;
 
-        a.socialCooldown = 12 + Math.random() * 10;
-        b.socialCooldown = 12 + Math.random() * 10;
+        a.socialCooldown = 14 + Math.random() * 10;
+        b.socialCooldown = 14 + Math.random() * 10;
 
         const lineA = a.pairLines[Math.floor(Math.random() * a.pairLines.length)];
         a.speech.text = lineA;
-        a.speech.timer = 2.6;
+        a.speech.timer = 1.8;
 
-        // Second NPC replies slightly staggered via short memory/speech
+        // Stagger NPC B's reply after NPC A finishes (2.0s delay > 1.8s) so bubbles never overlap
         const lineB = b.pairLines[Math.floor(Math.random() * b.pairLines.length)];
-        b.speech.text = lineB;
-        b.speech.timer = 2.8;
+        b.pendingSpeech = {
+          text: lineB,
+          delay: 2.0,
+          duration: 2.2
+        };
         break;
       }
     }

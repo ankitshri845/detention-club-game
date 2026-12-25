@@ -1,5 +1,6 @@
 import { ROOMS } from './data/rooms.js';
 import { createInitialNpcs } from './NpcSim.js';
+import { createAmbientEventDirector } from './EventDirector.js';
 
 /**
  * Configurable time scale: 2 real seconds = 1 in-game minute.
@@ -13,10 +14,11 @@ export const DOOR_FADE_DURATION_SEC = 0.15;
 
 export function createWorldState() {
   const startRoom = ROOMS.classroom_1a;
+  const startTimeMin = 8 * 60 + 15;
 
   return {
     // School clock starts at 08:15 AM (495 minutes from midnight)
-    timeMin: 8 * 60 + 15,
+    timeMin: startTimeMin,
     realSecondsPerGameMinute: REAL_SECONDS_PER_GAME_MINUTE,
 
     currentRoomId: startRoom.id,
@@ -56,6 +58,9 @@ export function createWorldState() {
     // Living NPCs (Stage 2)
     npcs: createInitialNpcs(),
 
+    // Central Ambient Event Director (Stage 3)
+    eventDirector: createAmbientEventDirector(startTimeMin),
+
     // Room transition state (150ms fade out -> swap -> 150ms fade in) + 0.6s doorway cooldown
     transition: {
       phase: 'idle', // 'idle' | 'fade_out' | 'fade_in'
@@ -71,8 +76,9 @@ export function createWorldState() {
       timer: 0
     },
 
-    // Nearest interactable / NPC prompt for HUD
+    // Nearest interactable / NPC / active event prompt for HUD
     nearbyInteractable: null,
-    nearbyNpc: null
+    nearbyNpc: null,
+    nearbyEvent: null
   };
 }

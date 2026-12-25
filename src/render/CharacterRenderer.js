@@ -24,7 +24,7 @@ export class CharacterRenderer {
     ctx.save();
     ctx.fillStyle = 'rgba(12, 16, 26, 0.30)';
     ctx.beginPath();
-    ctx.ellipse(sx, sy + 2 * scale, 18 * scale, 6.5 * scale, 0, 0, Math.PI * 2);
+    ctx.ellipse(sx, sy - 1 * scale, 18 * scale, 6.5 * scale, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -141,7 +141,7 @@ export class CharacterRenderer {
     ctx.restore();
   }
 
-  drawSpeechBubble(ctx, sx, topY, text, speakerName) {
+  drawSpeechBubble(ctx, sx, topY, text, speakerName, viewportW = 960, occupiedRects = null) {
     if (!text) return;
     ctx.save();
     ctx.font = '600 11px system-ui, sans-serif';
@@ -169,8 +169,22 @@ export class CharacterRenderer {
     }
     const lineH = 14;
     const boxH = 12 + lines.length * lineH + (speakerName ? 12 : 0);
-    const bx = Math.round(sx - boxW * 0.5);
-    const by = Math.round(topY - boxH - 8);
+    const bx = Math.max(10, Math.min(viewportW - boxW - 10, Math.round(sx - boxW * 0.5)));
+    let by = Math.max(8, Math.round(topY - boxH - 8));
+
+    if (occupiedRects) {
+      for (let i = 0; i < occupiedRects.length; i++) {
+        const r = occupiedRects[i];
+        const overlapX = bx < r.x + r.w + 6 && bx + boxW + 6 > r.x;
+        const overlapY = by < r.y + r.h + 8 && by + boxH + 8 > r.y;
+        if (overlapX && overlapY) {
+          by = Math.max(8, r.y - boxH - 10);
+        }
+      }
+      occupiedRects.push({ x: bx, y: by, w: boxW, h: boxH });
+    }
+
+    const tailX = Math.max(bx + 12, Math.min(bx + boxW - 12, Math.round(sx)));
 
     // Comic white rounded bubble with warm dark ink outline
     ctx.fillStyle = '#FFFDF7';
@@ -183,23 +197,24 @@ export class CharacterRenderer {
     // Pointer tail
     ctx.fillStyle = '#FFFDF7';
     ctx.beginPath();
-    ctx.moveTo(sx - 5, by + boxH - 1);
-    ctx.lineTo(sx, by + boxH + 7);
-    ctx.lineTo(sx + 5, by + boxH - 1);
+    ctx.moveTo(tailX - 5, by + boxH - 1);
+    ctx.lineTo(tailX, by + boxH + 7);
+    ctx.lineTo(tailX + 5, by + boxH - 1);
     ctx.closePath();
     ctx.fill();
     ctx.beginPath();
-    ctx.moveTo(sx - 5, by + boxH);
-    ctx.lineTo(sx, by + boxH + 7);
-    ctx.lineTo(sx + 5, by + boxH);
+    ctx.moveTo(tailX - 5, by + boxH);
+    ctx.lineTo(tailX, by + boxH + 7);
+    ctx.lineTo(tailX + 5, by + boxH);
     ctx.stroke();
 
+    const textCx = bx + boxW * 0.5;
     let ty = by + 13;
     if (speakerName) {
       ctx.fillStyle = '#3A7CA5';
       ctx.font = 'bold 9.5px system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(speakerName, sx, ty);
+      ctx.fillText(speakerName, textCx, ty);
       ty += 12;
     }
 
@@ -207,7 +222,7 @@ export class CharacterRenderer {
     ctx.font = '600 11px system-ui, sans-serif';
     ctx.textAlign = 'center';
     for (let i = 0; i < lines.length; i++) {
-      ctx.fillText(lines[i], sx, ty + i * lineH);
+      ctx.fillText(lines[i], textCx, ty + i * lineH);
     }
     ctx.restore();
   }

@@ -37,6 +37,7 @@ export class AnimationController {
     if (!track) {
       track = {
         time: Math.random() * 10,
+        walkDist: 0,
         walkPhase: 0,
         blinkTimer: 2.0 + Math.random() * 2.5,
         blinkDur: 0,
@@ -92,26 +93,27 @@ export class AnimationController {
 
     if (entity.animState === 'walk' || entity.animState === 'run') {
       const isRun = entity.animState === 'run';
-      // 4-step ping-pong cycle: 2 * PI per 4 steps -> ~8 FPS walk (4*PI), ~12 FPS run (6*PI)
+      // Distance-driven walk stepping: feet match ground speed with zero ice-skating
+      track.walkDist += speed * dt;
+      const step = Math.floor(track.walkDist / 26) % 4;
+      pose.spriteStep = step;
+
+      // Tiny 0.5px bounce only on passing/stride frames (no floating gap above shadow)
+      pose.bobY = step === 1 || step === 3 ? -0.5 : 0;
+
+      // Procedural fallback pose values
       const freq = (isRun ? Math.PI * 6 : Math.PI * 4) * mod.speedScale;
       track.walkPhase += dt * freq;
-
       const s = Math.sin(track.walkPhase);
       const c = Math.cos(track.walkPhase);
       const amp = (isRun ? 1.0 : 0.72) * mod.strideAmp;
-
       pose.legL = s * amp;
       pose.legR = -s * amp;
       pose.armL = -s * amp * (isRun ? 1.1 : 0.8);
       pose.armR = s * amp * (isRun ? 1.1 : 0.8);
-      // Subtle 2px vertical stride bounce
-      pose.bobY = -Math.abs(Math.sin(track.walkPhase * 2)) * (isRun ? 2.8 : 2.0);
       pose.breatheY = 0;
       pose.weightShiftX = c * 0.9;
       pose.leanX = isRun ? 3.2 : 1.0;
-
-      const cycle = ((track.walkPhase / (Math.PI * 2)) % 1 + 1) % 1;
-      pose.spriteStep = Math.floor(cycle * 4) & 3;
       pose.walkTilt = 0;
     } else {
       pose.legL = 0;
