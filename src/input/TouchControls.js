@@ -85,7 +85,7 @@ export class TouchControls {
     };
 
     this.zoomOutBtn = mkZoomBtn('−', 'Zoom Out', '8px');
-    this.zoomLabelBtn = mkZoomBtn('1.00x', 'Cycle Zoom (0.85x / 1.0x / 1.25x / 1.5x)', '7px');
+    this.zoomLabelBtn = mkZoomBtn('1.50x', 'Cycle Zoom (0.85x / 1.0x / 1.25x / 1.5x / 2.0x / 2.5x)', '7px');
     this.zoomLabelBtn.style.minWidth = '44px';
     this.zoomLabelBtn.style.color = '#fbbf24';
     this.zoomLabelBtn.style.fontFamily = 'monospace';
