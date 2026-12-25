@@ -11,6 +11,44 @@ const STYLE_SPEED = {
   angry: 118
 };
 
+const RELATIONSHIP_STAGES = [
+  { min: 12, id: 'close_friend' },
+  { min: 6, id: 'friend' },
+  { min: 3, id: 'friendly' },
+  { min: 1, id: 'acquaintance' },
+  { min: -Infinity, id: 'stranger' }
+];
+
+const RETALIATION_BASE = {
+  angry: 0.50,
+  confident: 0.34,
+  playful: 0.22,
+  lazy: 0.14,
+  nervous: 0.07,
+  shy: 0.05
+};
+
+export function getRelationshipStage(score = 0) {
+  for (let i = 0; i < RELATIONSHIP_STAGES.length; i++) {
+    if (score >= RELATIONSHIP_STAGES[i].min) return RELATIONSHIP_STAGES[i].id;
+  }
+  return 'stranger';
+}
+
+export function calculateNpcRetaliationChance(npc) {
+  if (!npc || npc.role !== 'student') return 0;
+  const style = npc.personality?.style || npc.personalityStyle || 'confident';
+  const bravery = Math.max(0, Math.min(1, npc.personality?.bravery ?? 0.5));
+  const relationship = npc.relationships?.player || 0;
+  const repeatedProvocations = Math.max(0, (npc.provocationCount || 0) - 1);
+  const trustModifier = relationship >= 6 ? -0.18 : relationship <= -3 ? 0.08 : 0;
+  const chance = (RETALIATION_BASE[style] ?? 0.25)
+    + bravery * 0.12
+    + Math.min(0.24, repeatedProvocations * 0.08)
+    + trustModifier;
+  return Math.max(0.03, Math.min(0.78, chance));
+}
+
 export function createNpcState(config) {
   return {
     id: config.id,
@@ -66,6 +104,13 @@ export function createNpcState(config) {
     idlePauseTimer: 0,
     socialCooldown: 3 + Math.random() * 5,
     playerNoticeCooldown: 4 + Math.random() * 6,
+    playerTalkCooldown: 0,
+    combatCooldown: 0,
+    combatIntent: null,
+    combatIntentTimer: 0,
+    combatHitDelay: 0,
+    provocationCount: 0,
+    provocationDecayTimer: 0,
 
     stuckTimer: 0,
     stuckOriginX: config.x,
@@ -142,6 +187,7 @@ export function updateNpcs(world, dt) {
     }
     if (npc.socialCooldown > 0) npc.socialCooldown = Math.max(0, npc.socialCooldown - stepDt);
     if (npc.playerNoticeCooldown > 0) npc.playerNoticeCooldown = Math.max(0, npc.playerNoticeCooldown - stepDt);
+    if (npc.playerTalkCooldown > 0) npc.playerTalkCooldown = Math.max(0, npc.playerTalkCooldown - stepDt);
 
     // Knockback physics (slapstick shove)
     if (npc.knockbackTimer > 0) {
@@ -192,11 +238,137 @@ export function updateNpcs(world, dt) {
     }
   }
 
+  // Contextual one-off NPC retaliation/escape responses to player aggression.
+  updatePlayerCombatResponses(world, dt);
+
   // Independent pair social moments (active & nearby rooms only)
   updatePairInteractions(npcs, world);
 
   // Occasional selective player awareness (active room only)
   updateSelectivePlayerNotice(world);
+}
+
+function updatePlayerCombatResponses(world, dt) {
+  const player = world.player;
+
+  for (let i = 0; i < world.npcs.length; i++) {
+    const npc = world.npcs[i];
+    if (npc.roomId !== world.currentRoomId || npc.role !== 'student') continue;
+
+    if (npc.combatCooldown > 0) {
+      npc.combatCooldown = Math.max(0, npc.combatCooldown - dt);
+    }
+
+    if (npc.provocationDecayTimer > 0) {
+      npc.provocationDecayTimer = Math.max(0, npc.provocationDecayTimer - dt);
+    } else if (npc.provocationCount > 0) {
+      npc.provocationCount -= 1;
+      npc.provocationDecayTimer = 8.0;
+    }
+
+    if (npc.combatIntentTimer > 0) {
+      npc.combatIntentTimer = Math.max(0, npc.combatIntentTimer - dt);
+    }
+
+    // A shoved NPC first regains their footing, then decides whether to counter or retreat.
+    if (
+      npc.combatIntent &&
+      npc.combatIntentTimer <= 0 &&
+      npc.knockbackTimer <= 0
+    ) {
+      const intent = npc.combatIntent;
+      npc.combatIntent = null;
+
+      if (intent === 'counter') {
+        const dx = player.x - npc.x;
+        const dy = player.y - npc.y;
+        const dist = Math.hypot(dx, dy) || 1;
+
+        if (
+          player.roomId === npc.roomId &&
+          dist <= 132 &&
+          player.dodgeTimer <= 0 &&
+          player.knockbackTimer <= 0
+        ) {
+          const face = dx >= 0 ? 'right' : 'left';
+          npc.facing = face;
+          npc.facingX = face === 'left' ? -1 : 1;
+          npc.lastHorizontalFacing = face;
+          npc.actionAnimState = 'action_punch';
+          npc.actionTimer = 0.30;
+          npc.idlePauseTimer = 0.38;
+          npc.combatHitDelay = 0.16;
+        } else {
+          npc.speech.text = 'Stay away from me!';
+          npc.speech.timer = 1.8;
+        }
+      } else if (intent === 'retreat') {
+        const room = ROOMS[npc.roomId];
+        if (room) {
+          const awayX = npc.x >= player.x ? 1 : -1;
+          const awayY = npc.y >= player.y ? 1 : -1;
+          npc.target = {
+            roomId: npc.roomId,
+            x: Math.max(40, Math.min(room.width - 40, npc.x + awayX * 170)),
+            y: Math.max(24, Math.min(room.height - 24, npc.y + awayY * 55))
+          };
+          npc.currentActivity = 'retreating';
+          npc.decisionTimer = 7.0;
+        }
+        npc.speech.text = 'I don’t want trouble. Leave me alone!';
+        npc.speech.timer = 2.2;
+      }
+    }
+
+    if (npc.combatHitDelay > 0) {
+      npc.combatHitDelay = Math.max(0, npc.combatHitDelay - dt);
+      if (
+        npc.combatHitDelay === 0 &&
+        player.roomId === npc.roomId &&
+        player.dodgeTimer <= 0 &&
+        player.knockbackTimer <= 0
+      ) {
+        const dx = player.x - npc.x;
+        const dy = player.y - npc.y;
+        const dist = Math.hypot(dx, dy) || 1;
+
+        // The counter is a short shove/punch, not an infinite combo.
+        if (dist <= 138) {
+          player.knockbackVx = (dx / dist) * 205;
+          player.knockbackVy = (dy / dist) * 105;
+          player.knockbackTimer = 0.23;
+          player.actionAnimState = 'hit_stumble';
+          player.actionTimer = 0.25;
+          player.expression = 'angry';
+
+          npc.relationships.player = Math.max(-20, (npc.relationships.player || 0) - 1);
+          npc.memories.push({
+            timeMin: Math.floor(world.timeMin),
+            type: 'fought_back',
+            actorId: npc.id,
+            roomId: world.currentRoomId,
+            summary: `${npc.name} fought back after Jake shoved them`
+          });
+          if (npc.memories.length > 12) npc.memories.shift();
+
+          world.toast.text = `${npc.name} hit back! Move away!`;
+          world.toast.timer = 1.8;
+
+          recordPersistentConsequence(world, {
+            type: 'npc_fight_back',
+            roomId: world.currentRoomId,
+            actorId: npc.id,
+            targetId: 'player',
+            summary: `${npc.name} defended themself after Jake shoved them`,
+            severity: 'minor'
+          });
+        } else {
+          npc.speech.text = 'You got lucky. Stay back!';
+          npc.speech.timer = 1.8;
+        }
+      }
+    }
+  }
 }
 
 function getActiveScheduleBlock(npc, timeMin) {
@@ -513,6 +685,10 @@ function updatePairInteractions(npcs, world) {
         a.socialCooldown = 14 + Math.random() * 10;
         b.socialCooldown = 14 + Math.random() * 10;
 
+        // Repeated voluntary conversations gradually build NPC-to-NPC familiarity.
+        a.relationships[b.id] = Math.min(20, (a.relationships[b.id] || 0) + 1);
+        b.relationships[a.id] = Math.min(20, (b.relationships[a.id] || 0) + 1);
+
         const lineA = a.pairLines[Math.floor(Math.random() * a.pairLines.length)];
         a.speech.text = lineA;
         a.speech.timer = 1.8;
@@ -578,6 +754,8 @@ export function interactWithNpc(world, npc) {
   const dx = player.x - npc.x;
   const faceToPlayer = dx >= 0 ? 'right' : 'left';
   const faceToNpc = dx >= 0 ? 'left' : 'right';
+  const previousScore = npc.relationships.player || 0;
+  const previousStage = getRelationshipStage(previousScore);
 
   player.facing = faceToNpc;
   player.lastHorizontalFacing = faceToNpc;
@@ -592,11 +770,32 @@ export function interactWithNpc(world, npc) {
   npc.actionAnimState = 'social_talk_laugh';
   npc.actionTimer = 0.85;
 
-  const line = npc.chatLines[Math.floor(Math.random() * npc.chatLines.length)];
+  // Prevent button-mashing from farming friendship or repeating a full conversation.
+  if (npc.playerTalkCooldown > 0) {
+    const repeatLine = previousScore >= 6
+      ? 'Haha, we just talked, Jake. What’s up?'
+      : 'Give me a minute, Jake. We just spoke.';
+    npc.speech.text = repeatLine;
+    npc.speech.timer = 2.0;
+    return;
+  }
+
+  npc.playerTalkCooldown = 8.0;
+  npc.relationships.player = Math.min(20, previousScore + 1);
+  const nextStage = getRelationshipStage(npc.relationships.player);
+
+  const friendshipLines = {
+    acquaintance: ['Hey again, Jake.', 'Good to see you around.', 'What’s going on?'],
+    friendly: ['Hey! It’s getting easier talking to you.', 'You seem alright, Jake.', 'Good timing. What’s up?'],
+    friend: ['Jake! Come sit with us sometime.', 'Always good seeing you, buddy.', 'You can count on me.'],
+    close_friend: ['There you are! I was hoping you’d show up.', 'You’re one of my favourite people here.', 'What’s the plan today, bestie?']
+  };
+
+  const lines = friendshipLines[nextStage] || npc.chatLines || ['Hey.'];
+  const line = lines[Math.floor(Math.random() * lines.length)];
   npc.speech.text = line;
   npc.speech.timer = 3.0;
 
-  npc.relationships.player = (npc.relationships.player || 0) + 1;
   npc.memories.push({
     timeMin: Math.floor(world.timeMin),
     type: 'chat',
@@ -605,6 +804,16 @@ export function interactWithNpc(world, npc) {
     summary: `Chatted with Jake in ${world.currentRoomId}`
   });
   if (npc.memories.length > 12) npc.memories.shift();
+
+  if (nextStage !== previousStage && ['friendly', 'friend', 'close_friend'].includes(nextStage)) {
+    const notices = {
+      friendly: `${npc.name} is starting to feel comfortable around you.`,
+      friend: `You and ${npc.name} are now friends!`,
+      close_friend: `You and ${npc.name} have become close friends!`
+    };
+    world.toast.text = notices[nextStage];
+    world.toast.timer = 2.8;
+  }
 }
 
 const SHOVE_LINES = {
@@ -622,7 +831,7 @@ export function shoveNpc(world, npc) {
   const dy = npc.y - player.y;
   const dist = Math.hypot(dx, dy) || 1;
 
-  // Slapstick knockback away from player
+  // Slapstick knockback away from player.
   npc.knockbackVx = (dx / dist) * 260;
   npc.knockbackVy = (dy / dist) * 180;
   npc.knockbackTimer = 0.28;
@@ -630,8 +839,9 @@ export function shoveNpc(world, npc) {
   npc.actionAnimState = 'hit_stumble';
   npc.actionTimer = 0.35;
   npc.pendingSpeech = null;
+  npc.playerTalkCooldown = Math.max(npc.playerTalkCooldown || 0, 2.5);
 
-  // Face player while reacting
+  // Face player while reacting.
   const faceToPlayer = dx >= 0 ? 'left' : 'right';
   npc.facing = faceToPlayer;
   npc.lastHorizontalFacing = faceToPlayer;
@@ -642,7 +852,7 @@ export function shoveNpc(world, npc) {
   npc.speech.timer = 2.6;
   npc.mood = 'annoyed';
 
-  npc.relationships.player = (npc.relationships.player || 0) - 2;
+  npc.relationships.player = Math.max(-20, (npc.relationships.player || 0) - 2);
   npc.memories.push({
     timeMin: Math.floor(world.timeMin),
     type: 'shoved',
@@ -651,6 +861,34 @@ export function shoveNpc(world, npc) {
     summary: `Jake shoved ${npc.name} in ${world.currentRoomId}`
   });
   if (npc.memories.length > 12) npc.memories.shift();
+
+  // Repeated provocation makes a defensive response more likely, but it fades with time.
+  npc.provocationCount = Math.min(4, (npc.provocationCount || 0) + 1);
+  npc.provocationDecayTimer = 10.0;
+
+  if (npc.role === 'student' && npc.combatCooldown <= 0 && !npc.combatIntent) {
+    const retaliationChance = calculateNpcRetaliationChance(npc);
+    if (Math.random() < retaliationChance) {
+      npc.combatIntent = 'counter';
+      npc.combatIntentTimer = 0.46 + Math.random() * 0.18;
+      npc.combatCooldown = 5.2;
+      npc.speech.text = 'You wanna try that again?';
+      npc.speech.timer = 2.2;
+    } else {
+      const timid = ['shy', 'nervous'].includes(npc.personality.style) || npc.personality.bravery < 0.4;
+      if (timid || Math.random() < 0.28) {
+        npc.combatIntent = 'retreat';
+        npc.combatIntentTimer = 0.30;
+        npc.combatCooldown = 3.2;
+        npc.speech.text = 'I don’t want trouble. Leave me alone!';
+        npc.speech.timer = 2.2;
+      } else {
+        npc.combatIntent = null;
+        npc.combatIntentTimer = 0;
+        npc.combatCooldown = 2.6;
+      }
+    }
+  }
 
   recordPersistentConsequence(world, {
     type: 'slapstick_shove',
@@ -661,7 +899,7 @@ export function shoveNpc(world, npc) {
     severity: npc.role === 'teacher' ? 'serious' : 'minor'
   });
 
-  // Teacher reacts if witnessing it in the same room!
+  // Teacher reacts only when witnessing the shove in the same room.
   for (let i = 0; i < world.npcs.length; i++) {
     const other = world.npcs[i];
     if (other.id === npc.id || other.role !== 'teacher' || other.roomId !== world.currentRoomId) continue;
@@ -676,7 +914,7 @@ export function shoveNpc(world, npc) {
         delay: 0.65,
         duration: 2.8
       };
-      other.relationships.player = (other.relationships.player || 0) - 2;
+      other.relationships.player = Math.max(-20, (other.relationships.player || 0) - 2);
       recordPersistentConsequence(world, {
         type: 'teacher_witnessed_shove',
         roomId: world.currentRoomId,
