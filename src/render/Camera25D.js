@@ -5,16 +5,16 @@
  * - Depth scaling: ~0.86x near back wall -> ~1.08x near foreground
  */
 export const Y_SCALE = 0.85;
-export const ZOOM_PRESETS = [0.85, 1.0, 1.25, 1.5];
+export const ZOOM_PRESETS = [0.85, 1.0, 1.25, 1.5, 2.0, 2.5];
 export const MIN_ZOOM = 0.75;
-export const MAX_ZOOM = 1.8;
+export const MAX_ZOOM = 2.5;
 
 export class Camera25D {
   constructor() {
     this.x = 0;
     this.y = 0;
-    this.zoom = 1.0;
-    this.targetZoom = 1.0;
+    this.zoom = 1.5;
+    this.targetZoom = 1.5;
     this.zoomSpeed = 10.0;
     this.viewportW = 960;
     this.viewportH = 540;
