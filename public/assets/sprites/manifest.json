@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 2,
+  "description": "4x2 cartoon player sprite sheet with edge flood-fill transparency and bottom-feet anchoring.",
+  "characters": {
+    "player": {
+      "image": "player_sheet.png",
+      "type": "grid",
+      "cols": 4,
+      "rows": 2,
+      "targetHeight": 136,
+      "referenceFrame": "idle_front",
+      "edgeFloodFill": true,
+      "whiteThreshold": 236,
+      "frames": {
+        "idle_right": { "col": 0, "row": 0 },
+        "walk_right_1": { "col": 1, "row": 0 },
+        "walk_right_2": { "col": 2, "row": 0 },
+        "walk_right_3": { "col": 3, "row": 0 },
+        "idle_front": { "col": 0, "row": 1 },
+        "idle_back": { "col": 1, "row": 1 },
+        "social_talk_laugh": { "col": 2, "row": 1 },
+        "action_punch": { "col": 3, "row": 1 }
+      }
+    }
+  },
+  "rooms": {}
+}

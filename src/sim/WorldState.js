@@ -1,0 +1,78 @@
+import { ROOMS } from './data/rooms.js';
+import { createInitialNpcs } from './NpcSim.js';
+
+/**
+ * Configurable time scale: 2 real seconds = 1 in-game minute.
+ */
+export const REAL_SECONDS_PER_GAME_MINUTE = 2.0;
+
+/**
+ * Fast 150ms fade duration for doorway room transitions.
+ */
+export const DOOR_FADE_DURATION_SEC = 0.15;
+
+export function createWorldState() {
+  const startRoom = ROOMS.classroom_1a;
+
+  return {
+    // School clock starts at 08:15 AM (495 minutes from midnight)
+    timeMin: 8 * 60 + 15,
+    realSecondsPerGameMinute: REAL_SECONDS_PER_GAME_MINUTE,
+
+    currentRoomId: startRoom.id,
+
+    player: {
+      id: 'player',
+      name: 'Alex',
+      role: 'student',
+      roomId: startRoom.id,
+      x: startRoom.spawn.x,
+      y: startRoom.spawn.y,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      radius: 15, // Ground collision radius
+      facing: startRoom.spawn.facing,
+      lastHorizontalFacing: 'right',
+      facingX: 1,
+      animState: 'idle',
+      actionAnimState: null,
+      actionTimer: 0,
+      expression: 'neutral',
+      isRunning: false,
+      personalityStyle: 'confident',
+      appearance: {
+        skinTone: '#f4c6a4',
+        hairStyle: 'spiky',
+        hairColor: '#2c221e',
+        uniformColor: '#263859', // Navy school blazer
+        shirtColor: '#f8fafc',
+        tieColor: '#c83e3b',
+        pantsColor: '#374151',
+        shoeColor: '#1f2937'
+      }
+    },
+
+    // Living NPCs (Stage 2)
+    npcs: createInitialNpcs(),
+
+    // Room transition state (150ms fade out -> swap -> 150ms fade in) + 0.6s doorway cooldown
+    transition: {
+      phase: 'idle', // 'idle' | 'fade_out' | 'fade_in'
+      elapsed: 0,
+      duration: DOOR_FADE_DURATION_SEC,
+      pendingDoor: null,
+      cooldownTimer: 0
+    },
+
+    // Ephemeral UI feedback message (triggered by Interact)
+    toast: {
+      text: '',
+      timer: 0
+    },
+
+    // Nearest interactable / NPC prompt for HUD
+    nearbyInteractable: null,
+    nearbyNpc: null
+  };
+}
