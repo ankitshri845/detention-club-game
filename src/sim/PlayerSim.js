@@ -72,6 +72,9 @@ export function updateWorld(world, input, dt) {
   if (player.dodgeTimer > 0) {
     player.dodgeTimer = Math.max(0, player.dodgeTimer - dt);
   }
+  if (player.knockbackTimer > 0) {
+    player.knockbackTimer = Math.max(0, player.knockbackTimer - dt);
+  }
   if (player.actionTimer > 0) {
     player.actionTimer = Math.max(0, player.actionTimer - dt);
     if (player.actionTimer === 0) {
@@ -110,7 +113,20 @@ export function updateWorld(world, input, dt) {
   const prevX = player.x;
   const prevY = player.y;
 
-  if (player.dodgeTimer > 0) {
+  if (player.knockbackTimer > 0) {
+    // Brief, damped hit reaction; player input resumes immediately after the shove.
+    player.vx = player.knockbackVx;
+    player.vy = player.knockbackVy;
+    player.x += player.vx * dt;
+    resolveRoomCollisions(player, room);
+    player.y += player.vy * dt;
+    resolveRoomCollisions(player, room);
+    const damping = Math.exp(-7.5 * dt);
+    player.knockbackVx *= damping;
+    player.knockbackVy *= damping;
+    player.actionAnimState = 'hit_stumble';
+    player.actionTimer = Math.max(player.actionTimer, player.knockbackTimer);
+  } else if (player.dodgeTimer > 0) {
     player.vx = player.dodgeDirX * DODGE_SPEED;
     player.vy = player.dodgeDirY * DODGE_SPEED;
     player.x += player.vx * dt;
@@ -174,7 +190,9 @@ export function updateWorld(world, input, dt) {
 
   // Update animation & expression state strictly from actualSpeed > 8
   player.isRunning = (input.run || player.dodgeTimer > 0) && actualSpeed > WALK_SPEED * 0.85;
-  if (player.dodgeTimer > 0) {
+  if (player.knockbackTimer > 0) {
+    player.animState = 'hit_stumble';
+  } else if (player.dodgeTimer > 0) {
     player.animState = 'dodge';
   } else if (player.actionAnimState) {
     player.animState = player.actionAnimState;
