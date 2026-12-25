@@ -1,17 +1,29 @@
 /**
- * Loads PNG sprite sheets and JSON metadata from /public/assets/sprites/.
- * For grid sheets with `edgeFloodFill: true`, slices each cell onto an offscreen canvas,
- * flood-fills exterior white background from the cell border (preserving interior white shirts/eyes),
- * applies 1px soft-edge anti-aliasing, and trims/anchors each frame by its bottom-center feet.
+ * Dedicated PNG sprite-sheet loader (zero color/palette tinting).
+ * Features:
+ * - Auto-detects tight non-white 4x2 content bounds (handles both 16:9 and portrait-padded PNGs).
+ * - Uses smart row-band and column-band detection so punch/stride poses and floating sweat drops stay intact.
+ * - Edge flood-fill transparency from cell borders preserves interior white shirts, socks, and eyes 100%.
+ * - Trims and anchors each frame by its bottom-center feet position for rock-solid ground shadow alignment.
  */
+const DEFAULT_GRID_FRAMES = {
+  idle_right: { col: 0, row: 0 },
+  walk_right_1: { col: 1, row: 0 },
+  walk_right_2: { col: 2, row: 0 },
+  walk_right_3: { col: 3, row: 0 },
+  idle_front: { col: 0, row: 1 },
+  idle_back: { col: 1, row: 1 },
+  social_talk_laugh: { col: 2, row: 1 },
+  action_punch: { col: 3, row: 1 }
+};
+
 export class SpriteAtlasLoader {
-  constructor(basePath = '/assets/sprites') {
+  constructor(basePath = './assets/sprites') {
     this.basePath = basePath;
     this.manifest = null;
     this.images = new Map();
     this.frames = new Map();
     this.processedSheets = new Map();
-    this.variantCache = new Map();
     this.ready = false;
   }
 
@@ -23,24 +35,25 @@ export class SpriteAtlasLoader {
         return;
       }
       this.manifest = await res.json();
+      const gridTemplate = this.manifest.gridTemplate || DEFAULT_GRID_FRAMES;
 
       const tasks = [];
       for (const group of ['characters', 'rooms']) {
         const entries = this.manifest[group] || {};
         for (const [key, entry] of Object.entries(entries)) {
           if (entry && entry.image) {
-            tasks.push(this._loadEntry(`${group}:${key}`, entry));
+            tasks.push(this._loadEntry(`${group}:${key}`, entry, gridTemplate));
           }
         }
       }
       await Promise.all(tasks);
     } catch {
-      // Fallback to procedural cartoon rendering silently
+      // Fallback to un-tinted procedural cartoon rendering silently
     }
     this.ready = true;
   }
 
-  async _loadEntry(id, entry) {
+  async _loadEntry(id, entry, gridTemplate) {
     const img = new Image();
     img.src = `${this.basePath}/${entry.image}`;
     await new Promise((resolve) => {
@@ -51,8 +64,9 @@ export class SpriteAtlasLoader {
 
     this.images.set(id, img);
 
-    if (entry.type === 'grid' && entry.frames) {
-      const sheet = this._processGridSheet(img, entry);
+    if (entry.type === 'grid') {
+      const framesDef = entry.frames || gridTemplate;
+      const sheet = this._processGridSheet(img, entry, framesDef);
       this.processedSheets.set(id, sheet);
       return;
     }
@@ -69,37 +83,168 @@ export class SpriteAtlasLoader {
     }
   }
 
-  _processGridSheet(img, entry) {
+  /**
+   * Auto-detects tight 4x2 bounds on both 16:9 and portrait-padded PNGs,
+   * splits into 2 row bands x 4 column bands, removes exterior white via edge flood-fill,
+   * and anchors each frame by its bottom-center feet.
+   */
+  _processGridSheet(img, entry, framesDef) {
     const cols = entry.cols || 4;
     const rows = entry.rows || 2;
-    const cellW = Math.floor(img.naturalWidth / cols);
-    const cellH = Math.floor(img.naturalHeight / rows);
     const threshold = entry.whiteThreshold ?? 236;
+    const imgW = img.naturalWidth;
+    const imgH = img.naturalHeight;
 
-    const processedFrames = {};
+    // Draw full sheet once to inspect foreground pixels
+    const fullCanvas = document.createElement('canvas');
+    fullCanvas.width = imgW;
+    fullCanvas.height = imgH;
+    const fullCtx = fullCanvas.getContext('2d', { willReadFrequently: true });
+    fullCtx.drawImage(img, 0, 0);
+    const fullData = fullCtx.getImageData(0, 0, imgW, imgH).data;
 
-    for (const [name, coord] of Object.entries(entry.frames)) {
-      const sx = Math.round(coord.col * (img.naturalWidth / cols));
-      const sy = Math.round(coord.row * (img.naturalHeight / rows));
+    const isFgPixel = (x, y) => {
+      const p = (y * imgW + x) * 4;
+      const a = fullData[p + 3];
+      if (a < 24) return false;
+      const r = fullData[p];
+      const g = fullData[p + 1];
+      const b = fullData[p + 2];
+      const maxC = Math.max(r, g, b);
+      const minC = Math.min(r, g, b);
+      // Treat near-white low-saturation pixels as background
+      return !(minC >= threshold && maxC - minC <= 24);
+    };
 
-      const cellCanvas = document.createElement('canvas');
-      cellCanvas.width = cellW;
-      cellCanvas.height = cellH;
-      const ctx = cellCanvas.getContext('2d', { willReadFrequently: true });
-      ctx.drawImage(img, sx, sy, cellW, cellH, 0, 0, cellW, cellH);
+    // 1. Tight overall non-white bounding box
+    let minX = imgW;
+    let maxX = -1;
+    let minY = imgH;
+    let maxY = -1;
+    const rowHasFg = new Uint8Array(imgH);
 
-      if (entry.edgeFloodFill) {
-        this._edgeFloodFillTransparent(ctx, cellW, cellH, threshold);
+    for (let y = 0; y < imgH; y++) {
+      let foundInRow = false;
+      for (let x = 0; x < imgW; x++) {
+        if (isFgPixel(x, y)) {
+          foundInRow = true;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+        }
       }
-
-      // Trim to opaque bounds & anchor by bottom-center feet
-      const trimmed = this._trimAndAnchor(cellCanvas, ctx, cellW, cellH);
-      processedFrames[name] = trimmed;
+      if (foundInRow) {
+        rowHasFg[y] = 1;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
     }
 
-    // Compute uniform scale from referenceFrame (so all frames share consistent character height)
-    const refName = entry.referenceFrame || Object.keys(processedFrames)[0];
-    const refFrame = processedFrames[refName];
+    // Fallback if empty
+    if (maxX < minX || maxY < minY) {
+      return { frames: {}, uniformScale: 1 };
+    }
+
+    // 2. Detect vertical row bands (expecting 2 rows)
+    const tightH = maxY - minY + 1;
+    let rowBands = this._detectBands(rowHasFg, minY, maxY, 3, Math.max(12, Math.floor(tightH * 0.14)));
+
+    if (rowBands.length !== rows) {
+      // Fallback: uniform split of the tight vertical bounding box
+      rowBands = [];
+      for (let r = 0; r < rows; r++) {
+        const y0 = Math.round(minY + (r * tightH) / rows);
+        const y1 = Math.round(minY + ((r + 1) * tightH) / rows) - 1;
+        rowBands.push([y0, Math.max(y0, y1)]);
+      }
+    } else {
+      // Extend each row band safely halfway into inter-row gap (keeps floating sweat drops / hair tufts)
+      const expanded = [];
+      for (let r = 0; r < rowBands.length; r++) {
+        const prevEnd = r === 0 ? Math.max(0, rowBands[r][0] - 8) : Math.floor((rowBands[r - 1][1] + rowBands[r][0]) / 2);
+        const nextStart =
+          r === rowBands.length - 1
+            ? Math.min(imgH - 1, rowBands[r][1] + 8)
+            : Math.floor((rowBands[r][1] + rowBands[r + 1][0]) / 2);
+        expanded.push([prevEnd, nextStart]);
+      }
+      rowBands = expanded;
+    }
+
+    // 3. Inside each row band, detect horizontal column bands (expecting 4 columns)
+    const gridRects = [];
+    for (let r = 0; r < rows; r++) {
+      const [ry0, ry1] = rowBands[r];
+      const colHasFg = new Uint8Array(imgW);
+      let rMinX = imgW;
+      let rMaxX = -1;
+
+      for (let x = minX; x <= maxX; x++) {
+        for (let y = ry0; y <= ry1; y++) {
+          if (isFgPixel(x, y)) {
+            colHasFg[x] = 1;
+            if (x < rMinX) rMinX = x;
+            if (x > rMaxX) rMaxX = x;
+            break;
+          }
+        }
+      }
+
+      if (rMaxX < rMinX) {
+        rMinX = minX;
+        rMaxX = maxX;
+      }
+
+      const rTightW = rMaxX - rMinX + 1;
+      let colBands = this._detectBands(colHasFg, rMinX, rMaxX, 4, Math.max(14, Math.floor(rTightW * 0.05)));
+
+      if (colBands.length !== cols) {
+        // Fallback: uniform 4-column split inside tight row width
+        colBands = [];
+        for (let c = 0; c < cols; c++) {
+          const x0 = Math.round(rMinX + (c * rTightW) / cols);
+          const x1 = Math.round(rMinX + ((c + 1) * rTightW) / cols) - 1;
+          colBands.push([x0, Math.max(x0, x1)]);
+        }
+      } else {
+        // Extend each column band halfway into the whitespace gap so detached sweat drops / edges are kept
+        const expanded = [];
+        for (let c = 0; c < colBands.length; c++) {
+          const left =
+            c === 0 ? Math.max(0, colBands[c][0] - 8) : Math.floor((colBands[c - 1][1] + colBands[c][0]) / 2);
+          const right =
+            c === colBands.length - 1
+              ? Math.min(imgW - 1, colBands[c][1] + 8)
+              : Math.floor((colBands[c][1] + colBands[c + 1][0]) / 2);
+          expanded.push([left, right]);
+        }
+        colBands = expanded;
+      }
+
+      gridRects.push(colBands.map(([cx0, cx1]) => ({ sx: cx0, sy: ry0, sw: Math.max(1, cx1 - cx0 + 1), sh: Math.max(1, ry1 - ry0 + 1) })));
+    }
+
+    // 4. Slice each cell, flood-fill exterior white background, trim & feet-anchor
+    const processedFrames = {};
+    for (const [name, coord] of Object.entries(framesDef)) {
+      const rect = gridRects[coord.row] && gridRects[coord.row][coord.col];
+      if (!rect) continue;
+
+      const cellCanvas = document.createElement('canvas');
+      cellCanvas.width = rect.sw;
+      cellCanvas.height = rect.sh;
+      const ctx = cellCanvas.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(fullCanvas, rect.sx, rect.sy, rect.sw, rect.sh, 0, 0, rect.sw, rect.sh);
+
+      if (entry.edgeFloodFill) {
+        this._edgeFloodFillTransparent(ctx, rect.sw, rect.sh, threshold);
+      }
+
+      processedFrames[name] = this._trimAndAnchor(cellCanvas, ctx, rect.sw, rect.sh);
+    }
+
+    // Compute uniform scale from referenceFrame (consistent height across all 8 poses)
+    const refName = entry.referenceFrame || 'idle_front';
+    const refFrame = processedFrames[refName] || Object.values(processedFrames)[0];
     const targetHeight = entry.targetHeight || 136;
     const uniformScale = refFrame && refFrame.height > 0 ? targetHeight / refFrame.height : 1;
 
@@ -110,8 +255,44 @@ export class SpriteAtlasLoader {
   }
 
   /**
+   * Finds contiguous foreground bands along a 1D occupancy array,
+   * bridging tiny gaps (mergeGap) and discarding tiny specks (< minSpan).
+   */
+  _detectBands(occupancy, start, end, mergeGap, minSpan) {
+    const raw = [];
+    let bandStart = -1;
+    let gap = 0;
+
+    for (let i = start; i <= end; i++) {
+      if (occupancy[i]) {
+        if (bandStart === -1) bandStart = i;
+        gap = 0;
+      } else if (bandStart !== -1) {
+        gap++;
+        if (gap > mergeGap) {
+          const bandEnd = i - gap;
+          if (bandEnd - bandStart + 1 >= minSpan) {
+            raw.push([bandStart, bandEnd]);
+          }
+          bandStart = -1;
+          gap = 0;
+        }
+      }
+    }
+
+    if (bandStart !== -1) {
+      const bandEnd = end - gap;
+      if (bandEnd - bandStart + 1 >= minSpan) {
+        raw.push([bandStart, bandEnd]);
+      }
+    }
+
+    return raw;
+  }
+
+  /**
    * BFS flood-fill from the 4 outer borders of the cell.
-   * Only exterior white/near-white pixels become transparent; interior white shirts & eyes stay 100% solid.
+   * Only exterior white/near-white pixels become transparent; interior white shirts, socks & eyes stay 100% solid.
    */
   _edgeFloodFillTransparent(ctx, w, h, threshold) {
     const imgData = ctx.getImageData(0, 0, w, h);
@@ -129,7 +310,6 @@ export class SpriteAtlasLoader {
       const r = data[p];
       const g = data[p + 1];
       const b = data[p + 2];
-      // Near-white with low saturation
       const maxC = Math.max(r, g, b);
       const minC = Math.min(r, g, b);
       return minC >= threshold && maxC - minC <= 24;
@@ -142,7 +322,6 @@ export class SpriteAtlasLoader {
       queue[tail++] = idx;
     };
 
-    // Seed all 4 border edges
     for (let x = 0; x < w; x++) {
       enqueue(x);
       enqueue((h - 1) * w + x);
@@ -154,7 +333,7 @@ export class SpriteAtlasLoader {
 
     while (head < tail) {
       const idx = queue[head++];
-      data[idx * 4 + 3] = 0; // Transparent exterior
+      data[idx * 4 + 3] = 0;
 
       const x = idx % w;
       const y = (idx - x) / w;
@@ -165,7 +344,7 @@ export class SpriteAtlasLoader {
       if (y < h - 1) enqueue(idx + w);
     }
 
-    // Soft-edge tolerance: feather bright anti-aliased fringe pixels directly adjacent to erased background
+    // Soft-edge anti-halo tolerance on bright fringe pixels directly touching erased background
     for (let i = 0; i < total; i++) {
       if (visited[i]) continue;
       const p = i * 4;
@@ -182,7 +361,6 @@ export class SpriteAtlasLoader {
       if (touchesBg) {
         const lum = (data[p] + data[p + 1] + data[p + 2]) / 3;
         if (lum > 215) {
-          // Gently reduce alpha on bright fringe pixels to avoid white halo
           data[p + 3] = Math.max(0, Math.round((255 - lum) * 3.5));
         }
       }
@@ -216,7 +394,7 @@ export class SpriteAtlasLoader {
     const trimW = maxX - minX + 1;
     const trimH = maxY - minY + 1;
 
-    // Compute horizontal center from the bottom 12% (feet) so punching/striding stays planted on the shadow
+    // Bottom 12% feet horizontal center so punching/striding stays planted on the oval shadow
     const feetStartY = Math.max(minY, maxY - Math.ceil(trimH * 0.12));
     let feetSumX = 0;
     let feetCount = 0;
@@ -253,122 +431,6 @@ export class SpriteAtlasLoader {
 
   getProcessedSheet(id) {
     return this.processedSheets.get(id) || null;
-  }
-
-  /**
-   * Returns custom npc_<id> sheet if present, or caches a tinted offscreen variant
-   * of the base 4x2 player sheet so every NPC looks distinct at 60fps.
-   */
-  getOrCreateVariantSheet(entityId, palette) {
-    const customKey = `characters:${entityId}`;
-    if (this.processedSheets.has(customKey)) {
-      return this.processedSheets.get(customKey);
-    }
-    if (!palette) return this.processedSheets.get('characters:player') || null;
-    if (this.variantCache.has(entityId)) {
-      return this.variantCache.get(entityId);
-    }
-
-    const base = this.processedSheets.get('characters:player');
-    if (!base) return null;
-
-    const hairRgb = this._hexToRgb(palette.hair);
-    const shirtRgb = this._hexToRgb(palette.shirt);
-    const tieRgb = this._hexToRgb(palette.tie);
-    const pantsRgb = this._hexToRgb(palette.pants);
-    const skinRgb = this._hexToRgb(palette.skin);
-
-    const variantFrames = {};
-    for (const [name, f] of Object.entries(base.frames)) {
-      const c = document.createElement('canvas');
-      c.width = f.width;
-      c.height = f.height;
-      const ctx = c.getContext('2d');
-      ctx.drawImage(f.canvas, 0, 0);
-
-      const imgData = ctx.getImageData(0, 0, f.width, f.height);
-      const d = imgData.data;
-      const h = f.height;
-
-      for (let i = 0; i < d.length; i += 4) {
-        if (d[i + 3] < 20) continue;
-        const r = d[i];
-        const g = d[i + 1];
-        const b = d[i + 2];
-        const maxC = Math.max(r, g, b);
-        const minC = Math.min(r, g, b);
-
-        // 1. Preserve dark comic ink outlines
-        if (maxC < 65) continue;
-
-        // 2. Strictly PROTECT all skin pixels (face, neck, forearms, hands) from ANY tinting
-        if (r > 140 && g > 85 && r - b > 22) continue;
-
-        const py = ((i >> 2) / f.width) | 0;
-        const normY = py / h;
-
-        // 3. Hair (subtle natural tone in head region only, normY < 0.21)
-        if (hairRgb && normY < 0.21 && maxC < 150 && r > g && g >= b && r - b >= 8) {
-          const lum = (r + g + b) / 230;
-          d[i] = Math.min(255, hairRgb.r * lum);
-          d[i + 1] = Math.min(255, hairRgb.g * lum);
-          d[i + 2] = Math.min(255, hairRgb.b * lum);
-          continue;
-        }
-
-        // 4. Shirt-ONLY tinting: bright low-saturation pixels strictly inside torso band (22%..56%)
-        if (
-          shirtRgb &&
-          normY >= 0.22 &&
-          normY <= 0.56 &&
-          r > 185 &&
-          g > 185 &&
-          b > 185 &&
-          maxC - minC < 32
-        ) {
-          const shade = maxC / 255;
-          d[i] = Math.min(255, shirtRgb.r * shade);
-          d[i + 1] = Math.min(255, shirtRgb.g * shade);
-          d[i + 2] = Math.min(255, shirtRgb.b * shade);
-          continue;
-        }
-
-        // 5. Trousers (subtle natural tone in lower body)
-        if (pantsRgb && normY > 0.48 && normY < 0.94 && maxC < 125 && minC >= 42 && maxC - minC < 20) {
-          const lum = maxC / 78;
-          d[i] = Math.min(255, pantsRgb.r * lum);
-          d[i + 1] = Math.min(255, pantsRgb.g * lum);
-          d[i + 2] = Math.min(255, pantsRgb.b * lum);
-        }
-      }
-
-      ctx.putImageData(imgData, 0, 0);
-      variantFrames[name] = {
-        canvas: c,
-        width: f.width,
-        height: f.height,
-        anchorX: f.anchorX,
-        anchorY: f.anchorY
-      };
-    }
-
-    const variantSheet = {
-      frames: variantFrames,
-      uniformScale: base.uniformScale
-    };
-    this.variantCache.set(entityId, variantSheet);
-    return variantSheet;
-  }
-
-  _hexToRgb(hex) {
-    if (!hex) return null;
-    const clean = hex.replace('#', '');
-    if (clean.length !== 6) return null;
-    return {
-      r: parseInt(clean.slice(0, 2), 16),
-      g: parseInt(clean.slice(2, 4), 16),
-      b: parseInt(clean.slice(4, 6), 16)
-    };
   }
 
   getSprite(id) {

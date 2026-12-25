@@ -11,6 +11,23 @@ export class RoomRenderer {
     this._cache = new Map();
   }
 
+  unloadRoomCache(roomId) {
+    const canvas = this._cache.get(roomId);
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+      this._cache.delete(roomId);
+    }
+  }
+
+  evictExcept(keepIds) {
+    for (const roomId of this._cache.keys()) {
+      if (!keepIds.has(roomId)) {
+        this.unloadRoomCache(roomId);
+      }
+    }
+  }
+
   _getOrBuildStaticCanvas(room) {
     const existing = this._cache.get(room.id);
     if (existing) return existing;
@@ -146,6 +163,30 @@ export class RoomRenderer {
         ctx.lineTo(x, h);
         ctx.stroke();
       }
+    } else if (style === 'cafeteria_tile') {
+      // Bright sunlit cream & terracotta cafeteria tiles
+      const tileW = 54;
+      const tileH = 34;
+      for (let y = 0, r = 0; y < h; y += tileH, r++) {
+        for (let x = 0, c = 0; x < w; x += tileW, c++) {
+          ctx.fillStyle = (r + c) % 2 === 0 ? '#FAF2E1' : '#F2D8B8';
+          ctx.fillRect(x, y, tileW, tileH);
+        }
+      }
+      ctx.strokeStyle = 'rgba(140, 96, 52, 0.16)';
+      ctx.lineWidth = 1;
+      for (let y = 0; y < h; y += tileH) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+        ctx.stroke();
+      }
+      for (let x = 0; x < w; x += tileW) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, h);
+        ctx.stroke();
+      }
     } else {
       // Warm sunlit school corridor checkered tiles
       const tileW = 58;
@@ -208,8 +249,8 @@ export class RoomRenderer {
 
       ctx.font = '600 13px system-ui, sans-serif';
       ctx.fillStyle = 'rgba(253, 250, 240, 0.78)';
-      ctx.fillText('1. No Running in Halls   2. Stay Sharp', wp.x + wp.w * 0.5, wp.y + 74);
-      ctx.fillText('Today: Free Roam & Social Observation', wp.x + wp.w * 0.5, wp.y + 98);
+      ctx.fillText(wp.sub1 || '1. No Running in Halls   2. Stay Sharp', wp.x + wp.w * 0.5, wp.y + 74);
+      ctx.fillText(wp.sub2 || 'Today: Free Roam & Social Observation', wp.x + wp.w * 0.5, wp.y + 98);
 
       // Oak chalk tray & chalk sticks
       ctx.fillStyle = '#B96C28';
@@ -349,14 +390,32 @@ export class RoomRenderer {
       ctx.beginPath();
       ctx.arc(wp.x + 14, wp.y + 7, 2.6, 0, Math.PI * 2);
       ctx.fill();
+    } else if (wp.type === 'menu_board') {
+      ctx.fillStyle = '#C8844A';
+      ctx.fillRect(wp.x - 6, wp.y - 6, wp.w + 12, wp.h + 12);
+      ctx.strokeRect(wp.x - 6, wp.y - 6, wp.w + 12, wp.h + 12);
+
+      ctx.fillStyle = '#2A3439';
+      ctx.fillRect(wp.x, wp.y, wp.w, wp.h);
+      ctx.strokeRect(wp.x, wp.y, wp.w, wp.h);
+
+      ctx.fillStyle = '#FACC15';
+      ctx.font = 'bold 16px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(wp.label || "TODAY'S MENU", wp.x + wp.w * 0.5, wp.y + 30);
+
+      ctx.fillStyle = '#FDF6E7';
+      ctx.font = '600 13px system-ui, sans-serif';
+      ctx.fillText('Pizza Slice $2.00   |   Fries $1.50', wp.x + wp.w * 0.5, wp.y + 62);
+      ctx.fillText('Apple Juice $1.00   |   Pretzel $1.25', wp.x + wp.w * 0.5, wp.y + 88);
     } else if (wp.type === 'exit_sign') {
       ctx.fillStyle = '#1E6347';
       ctx.fillRect(wp.x, wp.y, wp.w, wp.h);
       ctx.strokeRect(wp.x, wp.y, wp.w, wp.h);
       ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 12px system-ui, sans-serif';
+      ctx.font = 'bold 11px system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('EXIT', wp.x + wp.w * 0.5, wp.y + 17);
+      ctx.fillText(wp.label || 'EXIT', wp.x + wp.w * 0.5, wp.y + 17);
     }
 
     ctx.restore();
@@ -375,22 +434,41 @@ export class RoomRenderer {
     ctx.fillRect(door.x - 7, dy - 7, door.w + 14, dh + 7);
     ctx.strokeRect(door.x - 7, dy - 7, door.w + 14, dh + 7);
 
-    // Door panel
-    ctx.fillStyle = '#D98C45';
-    ctx.fillRect(door.x, dy, door.w, dh);
-    ctx.strokeRect(door.x, dy, door.w, dh);
+    if (door.isDouble) {
+      const halfW = door.w * 0.5;
+      for (let s = 0; s < 2; s++) {
+        const dx = door.x + s * halfW;
+        ctx.fillStyle = '#3A7CA5';
+        ctx.fillRect(dx, dy, halfW, dh);
+        ctx.strokeRect(dx, dy, halfW, dh);
 
-    // Sky-tinted glass pane
-    ctx.fillStyle = '#7EC8F8';
-    ctx.fillRect(door.x + 22, dy + 18, door.w - 44, 46);
-    ctx.strokeRect(door.x + 22, dy + 18, door.w - 44, 46);
+        ctx.fillStyle = '#7EC8F8';
+        ctx.fillRect(dx + 14, dy + 18, halfW - 28, 48);
+        ctx.strokeRect(dx + 14, dy + 18, halfW - 28, 48);
 
-    // Brass doorknob
-    ctx.fillStyle = '#FBBF24';
-    ctx.beginPath();
-    ctx.arc(door.x + door.w - 14, dy + 86, 4.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+        // Push bar
+        ctx.fillStyle = '#E2E8F0';
+        ctx.fillRect(dx + 10, dy + 82, halfW - 20, 7);
+        ctx.strokeRect(dx + 10, dy + 82, halfW - 20, 7);
+      }
+    } else {
+      // Door panel
+      ctx.fillStyle = '#D98C45';
+      ctx.fillRect(door.x, dy, door.w, dh);
+      ctx.strokeRect(door.x, dy, door.w, dh);
+
+      // Sky-tinted glass pane
+      ctx.fillStyle = '#7EC8F8';
+      ctx.fillRect(door.x + 22, dy + 18, door.w - 44, 46);
+      ctx.strokeRect(door.x + 22, dy + 18, door.w - 44, 46);
+
+      // Brass doorknob
+      ctx.fillStyle = '#FBBF24';
+      ctx.beginPath();
+      ctx.arc(door.x + door.w - 14, dy + 86, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
 
     // Door label plate
     ctx.fillStyle = '#2A1E1A';
@@ -630,6 +708,100 @@ export class RoomRenderer {
           ctx.strokeRect(sx + 7 + b * 11 * depthScale, shelfY + 2, 8 * depthScale, 16 * depthScale);
         }
       }
+    } else if (prop.type === 'serving_counter') {
+      // Stainless/wood cafeteria counter with food trays & sneeze guard
+      ctx.fillStyle = '#C8844A';
+      ctx.fillRect(sx + 4, syBot - h * 0.72, w - 8, h * 0.72);
+      ctx.strokeRect(sx + 4, syBot - h * 0.72, w - 8, h * 0.72);
+
+      // Countertop
+      const topY = syBot - d - h * 0.72;
+      ctx.fillStyle = '#E2E8F0';
+      ctx.fillRect(sx, topY, w, d);
+      ctx.strokeRect(sx, topY, w, d);
+
+      // Food trays along counter
+      const trayColors = ['#EF4444', '#F59E0B', '#10B981', '#3B82F6', '#F97316'];
+      for (let t = 0; t < 5; t++) {
+        const tx = sx + 22 + t * ((w - 44) / 5);
+        ctx.fillStyle = '#CBD5E1';
+        ctx.fillRect(tx, topY + 6, 44 * depthScale, 20 * depthScale);
+        ctx.strokeRect(tx, topY + 6, 44 * depthScale, 20 * depthScale);
+
+        ctx.fillStyle = trayColors[t];
+        ctx.fillRect(tx + 5, topY + 9, 34 * depthScale, 13 * depthScale);
+      }
+
+      // Glass sneeze guard
+      ctx.fillStyle = 'rgba(126, 200, 248, 0.35)';
+      ctx.fillRect(sx + 8, topY - 22 * depthScale, w - 16, 20 * depthScale);
+      ctx.strokeRect(sx + 8, topY - 22 * depthScale, w - 16, 20 * depthScale);
+    } else if (prop.type === 'lunch_table') {
+      // Long sunlit cafeteria lunch table with attached blue benches & food trays
+      const benchH = 12 * depthScale;
+      // Back bench
+      ctx.fillStyle = '#5482B5';
+      ctx.fillRect(sx + 12, syBot - d - h * 0.92, w - 24, benchH);
+      ctx.strokeRect(sx + 12, syBot - d - h * 0.92, w - 24, benchH);
+
+      // Metal frame legs
+      ctx.fillStyle = '#64748B';
+      ctx.fillRect(sx + 18, syBot - h * 0.72, 6, h * 0.72);
+      ctx.fillRect(sx + w - 24, syBot - h * 0.72, 6, h * 0.72);
+      ctx.strokeRect(sx + 18, syBot - h * 0.72, 6, h * 0.72);
+      ctx.strokeRect(sx + w - 24, syBot - h * 0.72, 6, h * 0.72);
+
+      // Tabletop
+      const topY = syBot - d * 0.75 - h * 0.74;
+      const topD = d * 0.65;
+      ctx.fillStyle = '#F2B472';
+      ctx.fillRect(sx, topY, w, topD);
+      ctx.strokeRect(sx, topY, w, topD);
+
+      ctx.fillStyle = '#B96C28';
+      ctx.fillRect(sx, topY + topD, w, 6 * depthScale);
+      ctx.strokeRect(sx, topY + topD, w, 6 * depthScale);
+
+      // Lunch trays on table
+      ctx.fillStyle = '#EF4444';
+      ctx.fillRect(sx + w * 0.16, topY + 5, 28 * depthScale, 14 * depthScale);
+      ctx.strokeRect(sx + w * 0.16, topY + 5, 28 * depthScale, 14 * depthScale);
+      ctx.fillStyle = '#3B82F6';
+      ctx.fillRect(sx + w * 0.68, topY + 5, 28 * depthScale, 14 * depthScale);
+      ctx.strokeRect(sx + w * 0.68, topY + 5, 28 * depthScale, 14 * depthScale);
+
+      // Front bench
+      ctx.fillStyle = '#5482B5';
+      ctx.fillRect(sx + 12, syBot - h * 0.36, w - 24, benchH);
+      ctx.strokeRect(sx + 12, syBot - h * 0.36, w - 24, benchH);
+    } else if (prop.type === 'vending_machine') {
+      // Bright crimson/blue snack & drink vending machine
+      ctx.fillStyle = '#D9534F';
+      ctx.fillRect(sx, syBot - h, w, h);
+      ctx.strokeRect(sx, syBot - h, w, h);
+
+      ctx.fillStyle = '#E87A76';
+      ctx.fillRect(sx, syBot - d - h, w, d);
+      ctx.strokeRect(sx, syBot - d - h, w, d);
+
+      // Illuminated drink display panel
+      ctx.fillStyle = '#BAE6FD';
+      ctx.fillRect(sx + 8, syBot - h + 12, w * 0.62, h * 0.56);
+      ctx.strokeRect(sx + 8, syBot - h + 12, w * 0.62, h * 0.56);
+
+      const drinkColors = ['#F59E0B', '#10B981', '#3B82F6', '#EF4444'];
+      for (let row = 0; row < 3; row++) {
+        const dy = syBot - h + 18 + row * 22 * depthScale;
+        for (let col = 0; col < 3; col++) {
+          ctx.fillStyle = drinkColors[(row + col) % drinkColors.length];
+          ctx.fillRect(sx + 12 + col * 14 * depthScale, dy, 10 * depthScale, 15 * depthScale);
+        }
+      }
+
+      // Coin slot & pickup flap
+      ctx.fillStyle = '#1E293B';
+      ctx.fillRect(sx + w * 0.74, syBot - h + 28, 12, 26);
+      ctx.fillRect(sx + 10, syBot - 28, w - 20, 18);
     } else if (prop.type === 'trash_bin') {
       ctx.fillStyle = '#64748B';
       ctx.fillRect(sx, syBot - h, w, h);

@@ -1,16 +1,21 @@
 /**
- * Front-elevated 2.5D belt-scroller camera:
- * - Top ~42% of screen: full-height back wall
+ * Front-elevated 2.5D belt-scroller camera with MDickie-style smooth zoom:
+ * - Top ~42% of screen: full-height back wall (at 1.0x zoom)
  * - Bottom ~58% of screen: foreshortened walkable floor
  * - Depth scaling: ~0.86x near back wall -> ~1.08x near foreground
  */
 export const Y_SCALE = 0.85;
+export const ZOOM_PRESETS = [0.85, 1.0, 1.25, 1.5];
+export const MIN_ZOOM = 0.75;
+export const MAX_ZOOM = 1.8;
 
 export class Camera25D {
   constructor() {
     this.x = 0;
     this.y = 0;
     this.zoom = 1.0;
+    this.targetZoom = 1.0;
+    this.zoomSpeed = 10.0;
     this.viewportW = 960;
     this.viewportH = 540;
     this.followSpeed = 9.0;
@@ -21,13 +26,38 @@ export class Camera25D {
     this.viewportH = h;
   }
 
+  setTargetZoom(z) {
+    this.targetZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(z * 100) / 100));
+    return this.targetZoom;
+  }
+
+  stepZoom(delta) {
+    return this.setTargetZoom(this.targetZoom + delta);
+  }
+
+  cycleZoomPreset() {
+    for (let i = 0; i < ZOOM_PRESETS.length; i++) {
+      if (ZOOM_PRESETS[i] > this.targetZoom + 0.04) {
+        return this.setTargetZoom(ZOOM_PRESETS[i]);
+      }
+    }
+    return this.setTargetZoom(ZOOM_PRESETS[0]);
+  }
+
   snapTo(targetX, targetY, room) {
+    this.zoom = this.targetZoom;
     this.x = targetX;
     this.y = targetY;
     this._clampToRoom(room);
   }
 
   follow(targetX, targetY, room, dt) {
+    const zBlend = 1 - Math.exp(-this.zoomSpeed * dt);
+    this.zoom += (this.targetZoom - this.zoom) * zBlend;
+    if (Math.abs(this.targetZoom - this.zoom) < 0.001) {
+      this.zoom = this.targetZoom;
+    }
+
     const blend = 1 - Math.exp(-this.followSpeed * dt);
     this.x += (targetX - this.x) * blend;
     this.y += (targetY - this.y) * blend;
@@ -39,7 +69,7 @@ export class Camera25D {
     const halfW = (this.viewportW * 0.5) / this.zoom;
     const halfH = (this.viewportH * 0.5) / (this.zoom * Y_SCALE);
 
-    // Horizontal clamp
+    // Horizontal clamp (centers room if narrower than zoomed viewport)
     if (room.width <= halfW * 2) {
       this.x = room.width * 0.5;
     } else {

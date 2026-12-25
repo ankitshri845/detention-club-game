@@ -1,18 +1,20 @@
 import { EVENT_TEMPLATES } from './data/events.js';
 import { ROOMS } from './data/rooms.js';
+import { getRoomSimTier, SIM_TIERS } from './RoomSimManager.js';
 
 /**
  * Central Ambient Event Director:
- * - Evaluates rooms every ~45-60 in-game seconds (configurable EVAL_INTERVAL_MIN).
- * - Enforces room density limits (max 1 in classroom_1a, max 2 in corridor_main).
- * - Uses event history & cooldowns so events never repeat back-to-back.
- * - Events start, progress, and resolve independently of the player.
+ * - Evaluates active/nearby rooms every ~45-60 in-game seconds (configurable EVAL_INTERVAL_MIN).
+ * - Enforces room density limits (1 in classrooms, up to 2 in corridor/cafeteria).
+ * - Skips 2+ hop ABSTRACT rooms to save CPU on low-end Android.
  */
-export const EVAL_INTERVAL_MIN = 0.85; // ~51 in-game seconds (~102 real seconds at 2s/min)
+export const EVAL_INTERVAL_MIN = 0.85; // ~51 in-game seconds
 
 const ROOM_MAX_EVENTS = {
   classroom_1a: 1,
-  corridor_main: 2
+  classroom_1b: 1,
+  corridor_main: 2,
+  cafeteria: 2
 };
 
 let nextEventSeq = 1;
@@ -20,13 +22,12 @@ let nextEventSeq = 1;
 export function createAmbientEventDirector(startTimeMin = 0) {
   return {
     evalIntervalMin: EVAL_INTERVAL_MIN,
-    // First evaluation happens shortly after start (~7s real time) so rooms feel alive right away
     nextEvalAtMin: startTimeMin + 0.06,
     lastNoticeableEventMin: startTimeMin - 2,
     activeEvents: [],
-    history: [], // Recent templateIds (capped at 12)
-    templateCooldowns: {}, // { [templateId]: availableAfterMin }
-    npcCooldowns: {} // { [npcId]: availableAfterMin }
+    history: [],
+    templateCooldowns: {},
+    npcCooldowns: {}
   };
 }
 
@@ -34,7 +35,7 @@ export function updateEventDirector(world, dt) {
   const dir = world.eventDirector;
   if (!dir) return;
 
-  // 1. Advance active events independently (even if player is in another room)
+  // 1. Advance active events independently (even if player leaves the room)
   for (let i = dir.activeEvents.length - 1; i >= 0; i--) {
     const evt = dir.activeEvents[i];
     evt.elapsedSec += dt;
@@ -55,26 +56,28 @@ export function updateEventDirector(world, dt) {
   if (world.timeMin < dir.nextEvalAtMin) return;
   dir.nextEvalAtMin = world.timeMin + dir.evalIntervalMin;
 
-  // Evaluate current room first, then adjacent room
-  const roomOrder =
-    world.currentRoomId === 'classroom_1a'
-      ? ['classroom_1a', 'corridor_main']
-      : ['corridor_main', 'classroom_1a'];
+  // Evaluate current room (Distance 0) first, then adjacent rooms (Distance 1); skip ABSTRACT (Distance 2+)
+  const roomIds = Object.keys(ROOMS).sort((a, b) => {
+    if (a === world.currentRoomId) return -1;
+    if (b === world.currentRoomId) return 1;
+    return 0;
+  });
 
-  for (let r = 0; r < roomOrder.length; r++) {
-    const roomId = roomOrder[r];
+  for (let r = 0; r < roomIds.length; r++) {
+    const roomId = roomIds[r];
+    if (getRoomSimTier(world, roomId) === SIM_TIERS.ABSTRACT) continue;
+
     const maxCap = ROOM_MAX_EVENTS[roomId] ?? 1;
     const currentInRoom = countEventsInRoom(dir, roomId);
     if (currentInRoom >= maxCap) continue;
 
-    // If a noticeable event is already running in this room, don't force another
-    if (roomId === 'classroom_1a' && currentInRoom >= 1) continue;
+    if ((roomId === 'classroom_1a' || roomId === 'classroom_1b') && currentInRoom >= 1) continue;
 
     const candidate = pickEligibleTemplate(world, dir, roomId);
     if (!candidate) continue;
 
     const spawned = tryStartEvent(world, dir, candidate, roomId);
-    if (spawned) break; // Spawn at most 1 new event per evaluation tick
+    if (spawned) break;
   }
 }
 
@@ -93,7 +96,7 @@ function pickEligibleTemplate(world, dir, roomId) {
   for (let i = 0; i < EVENT_TEMPLATES.length; i++) {
     const tpl = EVENT_TEMPLATES[i];
     if (!tpl.rooms.includes(roomId)) continue;
-    if (tpl.id === lastTemplateId) continue; // Never repeat exact same event back-to-back
+    if (tpl.id === lastTemplateId) continue;
     const cd = dir.templateCooldowns[tpl.id] || 0;
     if (world.timeMin < cd) continue;
     eligible.push(tpl);
@@ -123,18 +126,16 @@ function tryStartEvent(world, dir, tpl, roomId) {
   );
   if (availableStudents.length < 2) return false;
 
-  // Prefer students already in roomId for actor/reactor, or allow visitor from other room for unexpected_visitor/late_arrival
   let actor = null;
   let reactor = null;
 
   if (tpl.id === 'unexpected_visitor' || tpl.id === 'late_arrival') {
     const outside = availableStudents.filter((n) => n.roomId !== roomId);
     const inside = availableStudents.filter((n) => n.roomId === roomId);
+    if (inside.length === 0) return false;
     actor = outside.length > 0 ? outside[0] : availableStudents[0];
-    reactor =
-      inside.length > 0
-        ? inside[Math.floor(Math.random() * inside.length)]
-        : availableStudents.find((n) => n.id !== actor.id);
+    reactor = inside[Math.floor(Math.random() * inside.length)];
+    if (actor.id === reactor.id) return false;
   } else {
     const inRoom = availableStudents.filter((n) => n.roomId === roomId);
     if (inRoom.length < 2) return false;
@@ -149,11 +150,15 @@ function tryStartEvent(world, dir, tpl, roomId) {
 
   const eventId = `evt_${nextEventSeq++}`;
   const room = ROOMS[roomId];
-  const anchorX =
-    roomId === 'classroom_1a'
-      ? 520 + Math.random() * 480
-      : 480 + Math.random() * 900;
-  const anchorY = roomId === 'classroom_1a' ? 152 : 165;
+  let anchorX = 520 + Math.random() * 480;
+  let anchorY = 152;
+  if (roomId === 'corridor_main') {
+    anchorX = 480 + Math.random() * 900;
+    anchorY = 165;
+  } else if (roomId === 'cafeteria') {
+    anchorX = 450 + Math.random() * 800;
+    anchorY = 224;
+  }
 
   const evt = {
     id: eventId,
@@ -313,7 +318,7 @@ export function reactToActiveEvent(world, evt) {
       ? tpl.playerReactions[Math.floor(Math.random() * tpl.playerReactions.length)]
       : 'Whoa, what’s going on here?';
 
-  world.toast.text = `Alex: "${line}"`;
+  world.toast.text = `Jake: "${line}"`;
   world.toast.timer = 2.6;
 
   if (actor) {
@@ -323,7 +328,7 @@ export function reactToActiveEvent(world, evt) {
       type: evt.templateId,
       actorId: 'player',
       roomId: evt.roomId,
-      summary: `Alex reacted to ${evt.title}`
+      summary: `Jake reacted to ${evt.title}`
     });
     if (actor.memories.length > 12) actor.memories.shift();
   }

@@ -14,14 +14,14 @@ export const EVENT_TEMPLATES = [
     id: 'unexpected_visitor',
     title: 'Unexpected Visitor',
     tier: EVENT_TIERS.SOCIAL,
-    rooms: ['classroom_1a'],
+    rooms: ['classroom_1a', 'classroom_1b'],
     cooldownMin: 5.0,
     durationSec: 8.5,
     minStudents: 2,
     outcomes: [
       { id: 'awkward_smile', weight: 22, actorLine: 'Oops... wrong classroom!', reactLine: 'Haha, nice try!' },
       { id: 'smirk', weight: 18, actorLine: 'Just checking on you guys.', reactLine: 'Acting cool won’t save you.' },
-      { id: 'classmates_laugh', weight: 20, actorLine: 'Wait, this isn’t 1-B?!', reactLine: 'Hahaha! Classic!' },
+      { id: 'classmates_laugh', weight: 20, actorLine: 'Wait, this isn’t my room?!', reactLine: 'Hahaha! Classic!' },
       { id: 'someone_asks', weight: 18, actorLine: 'Looking for someone?', reactLine: 'Uh, never mind, heading out!' },
       { id: 'small_argument', weight: 12, actorLine: 'Hey, you’re in the wrong room!', reactLine: 'Relax, I’m leaving!' },
       { id: 'nobody_notices', weight: 10, actorLine: '...Guess nobody noticed me.', reactLine: null }
@@ -29,14 +29,14 @@ export const EVENT_TEMPLATES = [
     playerReactions: [
       'Haha, wrong room!',
       'Play it cool, nobody saw!',
-      'Better head back before D’Souza spots you.'
+      'Better head back before Mr. Henderson spots you.'
     ]
   },
   {
     id: 'dropped_books',
     title: 'Dropped Books',
     tier: EVENT_TIERS.SOCIAL,
-    rooms: ['classroom_1a', 'corridor_main'],
+    rooms: ['classroom_1a', 'classroom_1b', 'corridor_main'],
     cooldownMin: 4.0,
     durationSec: 7.0,
     minStudents: 2,
@@ -55,7 +55,7 @@ export const EVENT_TEMPLATES = [
     id: 'hallway_bump',
     title: 'Hallway Bump',
     tier: EVENT_TIERS.MISCHIEF,
-    rooms: ['corridor_main'],
+    rooms: ['corridor_main', 'cafeteria'],
     cooldownMin: 4.5,
     durationSec: 7.5,
     minStudents: 2,
@@ -67,15 +67,15 @@ export const EVENT_TEMPLATES = [
     ],
     playerReactions: [
       'Easy, guys—save it for gym!',
-      'Whoa, watch the lockers!',
-      'Keep it moving before D’Souza sees.'
+      'Whoa, watch the trays!',
+      'Keep it moving before Mr. Henderson sees.'
     ]
   },
   {
     id: 'lunch_share_gossip',
     title: 'Snack & Gossip',
     tier: EVENT_TIERS.NORMAL,
-    rooms: ['corridor_main', 'classroom_1a'],
+    rooms: ['corridor_main', 'cafeteria', 'classroom_1a', 'classroom_1b'],
     cooldownMin: 3.5,
     durationSec: 8.0,
     minStudents: 2,
@@ -93,7 +93,7 @@ export const EVENT_TEMPLATES = [
     id: 'late_arrival',
     title: 'Late Arrival',
     tier: EVENT_TIERS.SOCIAL,
-    rooms: ['classroom_1a'],
+    rooms: ['classroom_1a', 'classroom_1b'],
     cooldownMin: 5.5,
     durationSec: 8.0,
     minStudents: 2,

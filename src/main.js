@@ -29,10 +29,28 @@ inputManager.attachTouchControls(touchControls);
 
 const camera = new Camera25D();
 const depthSorter = new DepthSorter(64);
-const atlasLoader = new SpriteAtlasLoader('/assets/sprites');
+const atlasLoader = new SpriteAtlasLoader('./assets/sprites');
 const animController = new AnimationController();
 const charRenderer = new CharacterRenderer(atlasLoader);
 const roomRenderer = new RoomRenderer();
+
+const updateZoomLabel = (z) => touchControls.setZoomDisplay(z);
+touchControls.bindZoomControls({
+  onZoomIn: () => updateZoomLabel(camera.stepZoom(0.15)),
+  onZoomOut: () => updateZoomLabel(camera.stepZoom(-0.15)),
+  onCycle: () => updateZoomLabel(camera.cycleZoomPreset())
+});
+updateZoomLabel(camera.targetZoom);
+
+canvas.addEventListener(
+  'wheel',
+  (e) => {
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 0.1 : -0.1;
+    updateZoomLabel(camera.stepZoom(delta));
+  },
+  { passive: false }
+);
 
 atlasLoader.init();
 
@@ -70,6 +88,9 @@ function onUpdate(dt) {
   if (world.currentRoomId !== lastRoomId) {
     lastRoomId = world.currentRoomId;
     camera.snapTo(world.player.x, world.player.y, room);
+    if (world.roomSimManager) {
+      roomRenderer.evictExcept(world.roomSimManager.keepCachedRoomIds);
+    }
   } else {
     camera.follow(world.player.x, world.player.y, room, dt);
   }

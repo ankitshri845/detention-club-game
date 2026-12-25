@@ -1,0 +1,14 @@
+{
+  "appId": "com.detentionclub.game",
+  "appName": "Detention Club",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#14161f",
+    "allowMixedContent": false,
+    "captureInput": true
+  }
+}

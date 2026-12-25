@@ -66,13 +66,16 @@ export class AnimationController {
       }
     }
 
-    // Smooth eye-gaze tracking toward movement velocity or facing direction
+    // Smooth eye-gaze tracking toward true movement velocity or facing direction
+    const vx = entity.actualVx !== undefined ? entity.actualVx : entity.vx || 0;
+    const vy = entity.actualVy !== undefined ? entity.actualVy : entity.vy || 0;
+    const speed = Math.hypot(vx, vy);
+
     let targetGazeX = 0;
     let targetGazeY = 0;
-    const speed = Math.hypot(entity.vx || 0, entity.vy || 0);
-    if (speed > 12) {
-      targetGazeX = Math.max(-1, Math.min(1, entity.vx / 140));
-      targetGazeY = Math.max(-1, Math.min(1, entity.vy / 140));
+    if (speed > 10) {
+      targetGazeX = Math.max(-1, Math.min(1, vx / 140));
+      targetGazeY = Math.max(-1, Math.min(1, vy / 140));
     } else if (entity.facing === 'left') {
       targetGazeX = -0.6;
     } else if (entity.facing === 'right') {
@@ -93,13 +96,13 @@ export class AnimationController {
 
     if (entity.animState === 'walk' || entity.animState === 'run') {
       const isRun = entity.animState === 'run';
-      // Distance-driven walk stepping: feet match ground speed with zero ice-skating
+      // Crisp distance-driven walk stepping using true post-collision speed (15px per frame -> ~9-10 FPS walk, ~15 FPS run)
       track.walkDist += speed * dt;
-      const step = Math.floor(track.walkDist / 26) % 4;
+      const step = Math.floor(track.walkDist / 15) % 4;
       pose.spriteStep = step;
 
-      // Tiny 0.5px bounce only on passing/stride frames (no floating gap above shadow)
-      pose.bobY = step === 1 || step === 3 ? -0.5 : 0;
+      // Keep feet planted firmly on oval shadow (no floating gap)
+      pose.bobY = 0;
 
       // Procedural fallback pose values
       const freq = (isRun ? Math.PI * 6 : Math.PI * 4) * mod.speedScale;

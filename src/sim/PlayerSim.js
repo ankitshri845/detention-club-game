@@ -1,13 +1,15 @@
 import { ROOMS } from './data/rooms.js';
-import { updateNpcs, findNearestNpc, interactWithNpc } from './NpcSim.js';
+import { updateNpcs, findNearestNpc, interactWithNpc, shoveNpc } from './NpcSim.js';
 import {
   updateEventDirector,
   findNearbyActiveEvent,
   reactToActiveEvent
 } from './EventDirector.js';
+import { handleRoomTransition } from './RoomSimManager.js';
 
 const WALK_SPEED = 148;
 const RUN_SPEED = 248;
+const DODGE_SPEED = 420;
 const ACCEL = 18;
 
 /**
@@ -18,7 +20,7 @@ export function updateWorld(world, input, dt) {
   // Advance in-game clock
   world.timeMin += dt / world.realSecondsPerGameMinute;
 
-  // Update all NPCs & central Ambient Event Director (active AND non-active rooms)
+  // Update all NPCs & central Ambient Event Director (3-tier filtered)
   updateNpcs(world, dt);
   updateEventDirector(world, dt);
 
@@ -37,13 +39,17 @@ export function updateWorld(world, input, dt) {
     if (tr.phase === 'fade_out' && tr.elapsed >= tr.duration) {
       const door = tr.pendingDoor;
       if (door) {
+        const prevRoomId = world.currentRoomId;
         world.currentRoomId = door.targetRoomId;
         world.player.roomId = door.targetRoomId;
         world.player.x = door.targetX;
         world.player.y = door.targetY;
         world.player.vx = 0;
         world.player.vy = 0;
+        world.player.actualVx = 0;
+        world.player.actualVy = 0;
         world.player.facing = door.targetFacing || 'front';
+        handleRoomTransition(world, prevRoomId, door.targetRoomId);
       }
       tr.phase = 'fade_in';
       tr.elapsed = 0;
@@ -59,19 +65,60 @@ export function updateWorld(world, input, dt) {
   const room = ROOMS[world.currentRoomId];
   const player = world.player;
 
+  // Cooldowns & timers
+  if (player.dodgeCooldown > 0) {
+    player.dodgeCooldown = Math.max(0, player.dodgeCooldown - dt);
+  }
+  if (player.dodgeTimer > 0) {
+    player.dodgeTimer = Math.max(0, player.dodgeTimer - dt);
+  }
+  if (player.actionTimer > 0) {
+    player.actionTimer = Math.max(0, player.actionTimer - dt);
+    if (player.actionTimer === 0) {
+      player.actionAnimState = null;
+    }
+  }
+
   // Movement input
   const mag = Math.hypot(input.moveX, input.moveY);
   const hasInput = mag > 0.05;
   const speed = input.run ? RUN_SPEED : WALK_SPEED;
 
-  // Cancel social_talk_laugh immediately if player starts moving so they never glide in a laugh pose
+  // Trigger instant responsive DODGE (~0.22s burst, ~0.8s cooldown)
+  if (input.dodgePressed && player.dodgeCooldown <= 0 && player.dodgeTimer <= 0) {
+    player.dodgeTimer = 0.22;
+    player.dodgeCooldown = 0.8;
+    player.actionAnimState = null;
+    player.actionTimer = 0;
+    if (hasInput) {
+      player.dodgeDirX = input.moveX / mag;
+      player.dodgeDirY = input.moveY / mag;
+    } else {
+      player.dodgeDirX = player.facingX || 1;
+      player.dodgeDirY = 0;
+    }
+    player.expression = 'smirk';
+  }
+
+  // Cancel social_talk_laugh immediately if player starts moving
   if (hasInput && player.actionAnimState === 'social_talk_laugh') {
     player.actionAnimState = null;
     player.actionTimer = 0;
   }
 
-  // Briefly zero velocity during ~0.22s punch impact
-  if (player.actionAnimState === 'action_punch') {
+  // Save pre-movement position to compute true post-collision displacement velocity
+  const prevX = player.x;
+  const prevY = player.y;
+
+  if (player.dodgeTimer > 0) {
+    player.vx = player.dodgeDirX * DODGE_SPEED;
+    player.vy = player.dodgeDirY * DODGE_SPEED;
+    player.x += player.vx * dt;
+    resolveRoomCollisions(player, room);
+    player.y += player.vy * dt;
+    resolveRoomCollisions(player, room);
+  } else if (player.actionAnimState === 'action_punch') {
+    // Zero velocity during ~0.22s punch impact
     player.vx = 0;
     player.vy = 0;
   } else {
@@ -87,7 +134,6 @@ export function updateWorld(world, input, dt) {
       player.vy = 0;
     }
 
-    // Apply X then Y with collision resolution
     player.x += player.vx * dt;
     resolveRoomCollisions(player, room);
 
@@ -95,38 +141,44 @@ export function updateWorld(world, input, dt) {
     resolveRoomCollisions(player, room);
   }
 
-  // Strictly derive horizontal facing (facingX: -1 left, +1 right) from actual velocity every tick
-  if (player.vx < -5) {
+  // True post-collision displacement velocity (stops wall/desk moonwalking 100%)
+  player.actualVx = (player.x - prevX) / dt;
+  player.actualVy = (player.y - prevY) / dt;
+  const actualSpeed = Math.hypot(player.actualVx, player.actualVy);
+
+  // Strictly derive horizontal facing (facingX: -1 left, +1 right) from actualVx
+  if (player.actualVx < -8) {
     player.facingX = -1;
     player.lastHorizontalFacing = 'left';
-  } else if (player.vx > 5) {
+  } else if (player.actualVx > 8) {
     player.facingX = 1;
     player.lastHorizontalFacing = 'right';
   }
 
-  // Update 4-way idle facing from actual movement/input
-  if (hasInput) {
-    if (Math.abs(player.vx) >= Math.abs(player.vy) && Math.abs(player.vx) > 3) {
+  // Update 4-way idle facing
+  if (actualSpeed > 8) {
+    if (Math.abs(player.actualVx) >= Math.abs(player.actualVy)) {
       player.facing = player.facingX === -1 ? 'left' : 'right';
-    } else if (Math.abs(player.vy) > 3) {
-      player.facing = player.vy < 0 ? 'back' : 'front';
+    } else {
+      player.facing = player.actualVy < 0 ? 'back' : 'front';
+    }
+  } else if (hasInput && player.actionAnimState !== 'action_punch') {
+    // Allow turning in place when pressed lightly against a desk/wall without moonwalking
+    if (Math.abs(input.moveX) >= Math.abs(input.moveY)) {
+      player.facing = input.moveX < 0 ? 'left' : 'right';
+      player.facingX = input.moveX < 0 ? -1 : 1;
+    } else {
+      player.facing = input.moveY < 0 ? 'back' : 'front';
     }
   }
 
-  // Update action animation timer (ACT -> social_talk_laugh, HIT -> action_punch)
-  if (player.actionTimer > 0) {
-    player.actionTimer = Math.max(0, player.actionTimer - dt);
-    if (player.actionTimer === 0) {
-      player.actionAnimState = null;
-    }
-  }
-
-  // Update animation & expression state (walk threshold > 3 prevents slow-decel gliding)
-  const currentSpeed = Math.hypot(player.vx, player.vy);
-  player.isRunning = input.run && currentSpeed > WALK_SPEED * 0.85;
-  if (player.actionAnimState) {
+  // Update animation & expression state strictly from actualSpeed > 8
+  player.isRunning = (input.run || player.dodgeTimer > 0) && actualSpeed > WALK_SPEED * 0.85;
+  if (player.dodgeTimer > 0) {
+    player.animState = 'dodge';
+  } else if (player.actionAnimState) {
     player.animState = player.actionAnimState;
-  } else if (currentSpeed > 3) {
+  } else if (actualSpeed > 8) {
     player.animState = player.isRunning ? 'run' : 'walk';
     if (world.toast.timer <= 0) {
       player.expression = player.isRunning ? 'smirk' : 'neutral';
@@ -138,40 +190,40 @@ export function updateWorld(world, input, dt) {
     }
   }
 
-  // Check nearby active events, NPCs & interactables (crisp ~220-320ms hold)
+  // Check nearby active events, NPCs & interactables
   world.nearbyEvent = findNearbyActiveEvent(world);
   world.nearbyNpc = findNearestNpc(player, world.npcs, world.currentRoomId);
   world.nearbyInteractable = findNearestInteractable(player, room);
+
   if (input.interactPressed) {
     if (world.nearbyEvent) {
       reactToActiveEvent(world, world.nearbyEvent);
     } else if (world.nearbyNpc) {
       interactWithNpc(world, world.nearbyNpc);
       player.expression = 'happy';
-    } else {
+    } else if (world.nearbyInteractable) {
       player.actionAnimState = 'social_talk_laugh';
-      player.actionTimer = 0.32;
+      player.actionTimer = 0.28;
       player.expression = 'happy';
-      if (world.nearbyInteractable) {
-        world.toast.text = world.nearbyInteractable.message;
-        world.toast.timer = 3.2;
-      } else {
-        world.toast.text = 'Haha! (Social Talk / Laugh)';
-        world.toast.timer = 1.4;
-      }
+      world.toast.text = world.nearbyInteractable.message;
+      world.toast.timer = 3.2;
     }
   } else if (input.attackPressed) {
     player.actionAnimState = 'action_punch';
     player.actionTimer = 0.22;
     player.vx = 0;
     player.vy = 0;
+    player.actualVx = 0;
+    player.actualVy = 0;
     player.expression = 'angry';
-    world.toast.text = 'Punch!';
-    world.toast.timer = 0.9;
-  } else if (input.dodgePressed) {
-    world.toast.text = 'Dodge / Escape ready in Stage 2+';
-    world.toast.timer = 1.6;
-    player.expression = 'nervous';
+
+    const hitTarget = findNearestNpc(player, world.npcs, world.currentRoomId, 76);
+    if (hitTarget) {
+      const dx = hitTarget.x - player.x;
+      player.facingX = dx >= 0 ? 1 : -1;
+      player.facing = dx >= 0 ? 'right' : 'left';
+      shoveNpc(world, hitTarget);
+    }
   }
 
   // Check doorway triggers (guarded by 0.6s cooldown + active movement into door)

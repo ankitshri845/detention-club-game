@@ -3,3 +3,23 @@ dist/
 upload/
 .DS_Store
 *.log
+
+# Android build outputs
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+*.apk
+
+# Local home/tool dirs
+.android/
+.bash_logout
+.bashrc
+.cache/
+.gemini/
+.gitconfig
+.gradle/
+.local/
+.npm/
+.profile
+ankitshri845/

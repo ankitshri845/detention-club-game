@@ -37,19 +37,75 @@ export class TouchControls {
       overflow: hidden;
     `;
 
+    // Top-right HUD bar (Zoom pill + Touch UI toggle)
+    this.topBar = document.createElement('div');
+    this.topBar.style.cssText = `
+      position: absolute;
+      top: 10px;
+      right: 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      pointer-events: none;
+    `;
+    this.root.appendChild(this.topBar);
+
+    // Compact MDickie-style Zoom control pill
+    this.zoomPill = document.createElement('div');
+    this.zoomPill.style.cssText = `
+      display: flex;
+      align-items: center;
+      border-radius: 999px;
+      border: 1.5px solid rgba(255,255,255,0.28);
+      background: rgba(20, 22, 31, 0.72);
+      color: #eef2ff;
+      font-size: 11px;
+      font-weight: 700;
+      pointer-events: auto;
+      overflow: hidden;
+      backdrop-filter: blur(4px);
+    `;
+
+    const mkZoomBtn = (text, title, pad) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = text;
+      b.title = title;
+      b.style.cssText = `
+        border: none;
+        background: transparent;
+        color: #eef2ff;
+        font-size: 11px;
+        font-weight: 700;
+        padding: 5px ${pad};
+        cursor: pointer;
+        line-height: 1;
+      `;
+      return b;
+    };
+
+    this.zoomOutBtn = mkZoomBtn('−', 'Zoom Out', '8px');
+    this.zoomLabelBtn = mkZoomBtn('1.00x', 'Cycle Zoom (0.85x / 1.0x / 1.25x / 1.5x)', '7px');
+    this.zoomLabelBtn.style.minWidth = '44px';
+    this.zoomLabelBtn.style.color = '#fbbf24';
+    this.zoomLabelBtn.style.fontFamily = 'monospace';
+    this.zoomInBtn = mkZoomBtn('+', 'Zoom In', '8px');
+
+    this.zoomPill.appendChild(this.zoomOutBtn);
+    this.zoomPill.appendChild(this.zoomLabelBtn);
+    this.zoomPill.appendChild(this.zoomInBtn);
+    this.topBar.appendChild(this.zoomPill);
+
     // Toggle button (useful in desktop preview to test touch controls)
     this.toggleBtn = document.createElement('button');
     this.toggleBtn.type = 'button';
     this.toggleBtn.textContent = 'Touch UI';
     this.toggleBtn.style.cssText = `
-      position: absolute;
-      top: 10px;
-      right: 12px;
       pointer-events: auto;
       padding: 5px 10px;
       border-radius: 999px;
       border: 1.5px solid rgba(255,255,255,0.28);
-      background: rgba(20, 22, 31, 0.65);
+      background: rgba(20, 22, 31, 0.72);
       color: #eef2ff;
       font-size: 11px;
       font-weight: 600;
@@ -60,7 +116,7 @@ export class TouchControls {
       this._visible = !this._visible;
       this._applyVisibility();
     });
-    this.root.appendChild(this.toggleBtn);
+    this.topBar.appendChild(this.toggleBtn);
 
     // Controls layer
     this.layer = document.createElement('div');
@@ -142,7 +198,7 @@ export class TouchControls {
     `;
     this.layer.appendChild(this.btnCluster);
 
-    // 4 buttons: Run, Interact, Attack/Push (stubbed), Dodge (stubbed)
+    // 4 buttons: Run, Interact, Attack/Push, Dodge
     this._createButton({
       label: 'RUN',
       right: 0,
@@ -166,8 +222,7 @@ export class TouchControls {
       right: 74,
       bottom: 76,
       size: 50,
-      bg: 'rgba(239, 68, 68, 0.45)',
-      stub: true,
+      bg: 'rgba(239, 68, 68, 0.80)',
       onChange: (down) => (this.attackHeld = down)
     });
 
@@ -176,8 +231,7 @@ export class TouchControls {
       right: 6,
       bottom: 76,
       size: 50,
-      bg: 'rgba(245, 158, 11, 0.45)',
-      stub: true,
+      bg: 'rgba(245, 158, 11, 0.80)',
       onChange: (down) => (this.dodgeHeld = down)
     });
 
@@ -255,6 +309,25 @@ export class TouchControls {
       this.joyX = dx / this._maxRadius;
       this.joyY = dy / this._maxRadius;
     }
+  }
+
+  bindZoomControls({ onZoomIn, onZoomOut, onCycle }) {
+    this.zoomInBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (onZoomIn) onZoomIn();
+    });
+    this.zoomOutBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (onZoomOut) onZoomOut();
+    });
+    this.zoomLabelBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (onCycle) onCycle();
+    });
+  }
+
+  setZoomDisplay(zoom) {
+    this.zoomLabelBtn.textContent = `${zoom.toFixed(2).replace(/\.00$/, '.0')}x`;
   }
 
   _applyVisibility() {

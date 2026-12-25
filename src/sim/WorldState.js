@@ -1,6 +1,7 @@
 import { ROOMS } from './data/rooms.js';
 import { createInitialNpcs } from './NpcSim.js';
 import { createAmbientEventDirector } from './EventDirector.js';
+import { createRoomSimManager } from './RoomSimManager.js';
 
 /**
  * Configurable time scale: 2 real seconds = 1 in-game minute.
@@ -25,7 +26,7 @@ export function createWorldState() {
 
     player: {
       id: 'player',
-      name: 'Alex',
+      name: 'Jake',
       role: 'student',
       roomId: startRoom.id,
       x: startRoom.spawn.x,
@@ -33,6 +34,8 @@ export function createWorldState() {
       z: 0,
       vx: 0,
       vy: 0,
+      actualVx: 0,
+      actualVy: 0,
       radius: 15, // Ground collision radius
       facing: startRoom.spawn.facing,
       lastHorizontalFacing: 'right',
@@ -40,6 +43,10 @@ export function createWorldState() {
       animState: 'idle',
       actionAnimState: null,
       actionTimer: 0,
+      dodgeTimer: 0,
+      dodgeCooldown: 0,
+      dodgeDirX: 1,
+      dodgeDirY: 0,
       expression: 'neutral',
       isRunning: false,
       personalityStyle: 'confident',
@@ -47,7 +54,7 @@ export function createWorldState() {
         skinTone: '#f4c6a4',
         hairStyle: 'spiky',
         hairColor: '#2c221e',
-        uniformColor: '#263859', // Navy school blazer
+        uniformColor: '#263859',
         shirtColor: '#f8fafc',
         tieColor: '#c83e3b',
         pantsColor: '#374151',
@@ -55,8 +62,11 @@ export function createWorldState() {
       }
     },
 
-    // Living NPCs (Stage 2)
+    // Living NPCs (Stage 4: 9 NPCs across 4 rooms)
     npcs: createInitialNpcs(),
+
+    // 3-Tier Room Simulation Manager (Stage 4)
+    roomSimManager: createRoomSimManager(startRoom.id, startTimeMin),
 
     // Central Ambient Event Director (Stage 3)
     eventDirector: createAmbientEventDirector(startTimeMin),

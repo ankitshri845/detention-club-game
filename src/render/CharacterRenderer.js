@@ -30,13 +30,9 @@ export class CharacterRenderer {
   }
 
   drawCharacter(ctx, entity, pose, sx, sy, scale) {
-    // 1. Check processed 4x2 grid sprite sheet (or cached NPC palette variant)
+    // 1. Check dedicated custom processed 4x2 sprite sheet (zero color tinting!)
     const spriteKey = `characters:${entity.id}`;
-    const sheet =
-      this.atlasLoader &&
-      (entity.appearance && entity.appearance.palette
-        ? this.atlasLoader.getOrCreateVariantSheet(entity.id, entity.appearance.palette)
-        : this.atlasLoader.getProcessedSheet(spriteKey));
+    const sheet = this.atlasLoader && this.atlasLoader.getProcessedSheet(spriteKey);
     if (sheet) {
       this._drawSpriteSheetFrame(ctx, sheet, entity, pose, sx, sy, scale);
       return;
@@ -93,6 +89,7 @@ export class CharacterRenderer {
     let frameName = 'idle_front';
     let flipX = false;
     let extraY = 0;
+    let tilt = 0;
 
     if (entity.animState === 'social_talk_laugh') {
       frameName = 'social_talk_laugh';
@@ -100,11 +97,19 @@ export class CharacterRenderer {
     } else if (entity.animState === 'action_punch') {
       frameName = 'action_punch';
       flipX = isLeft;
+    } else if (entity.animState === 'hit_stumble') {
+      frameName = 'idle_right';
+      flipX = isLeft;
+      tilt = isLeft ? 0.14 : -0.14;
+    } else if (entity.animState === 'dodge') {
+      frameName = 'walk_right_3';
+      flipX = isLeft;
+      tilt = isLeft ? -0.12 : 0.12;
     } else if (entity.animState === 'walk' || entity.animState === 'run') {
       // Base sprite faces RIGHT (facingX === 1); mirror ONLY when facingX === -1
       frameName = WALK_CYCLE[pose.spriteStep] || 'walk_right_1';
       flipX = isLeft;
-      extraY = pose.bobY; // Subtle 2px stride bounce
+      extraY = pose.bobY;
     } else {
       // Idle: use idle_front / idle_back when stopped facing down/up
       if (dir === 'back') frameName = 'idle_back';
@@ -128,6 +133,7 @@ export class CharacterRenderer {
 
     ctx.save();
     ctx.translate(sx, sy + extraY);
+    if (tilt !== 0) ctx.rotate(tilt);
     ctx.scale(flipX ? -finalScaleX : finalScaleX, finalScaleY * breatheScaleY);
 
     // Draw anchored by bottom-center feet (anchorX, anchorY)
